@@ -4672,8 +4672,8 @@ public:
         {}
 
         WriteLock(mutex_type& m, try_to_lock_t)  :
-            m_(&m), locked_(false) { 
-            m_->try_lock(); 
+            m_(&m) { 
+            locked_ = m_->try_lock(); 
         }
 
         WriteLock(WriteLock &&o) noexcept :
@@ -4752,8 +4752,8 @@ public:
         {}
 
         ReadLock(mutex_type& m, try_to_lock_t)  :
-            m_(&m), locked_(false) { 
-            m_->try_lock_shared(); 
+            m_(&m) { 
+            locked_ = m_->try_lock_shared(); 
         }
 
         ReadLock(ReadLock &&o) noexcept :
