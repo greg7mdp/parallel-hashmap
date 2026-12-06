@@ -233,6 +233,42 @@ TEST(Batch, DropDeletes) {
   }
 }
 
+TEST(Batch, DropDeletesSubGroupCapacity) {
+  // A table holding 1 to 7 elements has a capacity smaller than one group, and
+  // phmap_load() calls drop_deletes_without_resize() on such a table when it
+  // reads a pre-versioning archive.
+  constexpr size_t kGroupWidth = priv::Group::kWidth;
+  constexpr size_t kGuardSize = 64;
+  const ctrl_t kGuardByte = static_cast<ctrl_t>(0x5a);
+  const std::vector<ctrl_t> pattern = {kEmpty, 2, kDeleted, 2, kEmpty, 1, kDeleted};
+  for (size_t capacity = 1; capacity + 1 < kGroupWidth;
+       capacity = 2 * capacity + 1) {
+    const size_t num_ctrl = capacity + 1 + kGroupWidth;
+    std::vector<ctrl_t> buf(num_ctrl + kGuardSize, kGuardByte);
+    ctrl_t* ctrl = buf.data();
+    for (size_t i = 0; i != num_ctrl; ++i) ctrl[i] = kEmpty;
+    for (size_t i = 0; i != capacity; ++i) {
+      ctrl[i] = pattern[i % pattern.size()];
+      if (i < kGroupWidth - 1)
+        ctrl[i + capacity + 1] = pattern[i % pattern.size()];
+    }
+    ctrl[capacity] = kSentinel;
+    const std::vector<ctrl_t> before(ctrl, ctrl + capacity);
+
+    ConvertDeletedToEmptyAndFullToDeleted(ctrl, capacity);
+
+    EXPECT_EQ(ctrl[capacity], kSentinel) << "capacity " << capacity;
+    for (size_t i = 0; i != capacity; ++i) {
+      const ctrl_t expected = IsFull(before[i]) ? kDeleted : kEmpty;
+      EXPECT_EQ(ctrl[i], expected) << "capacity " << capacity << " slot " << i;
+    }
+    for (size_t i = num_ctrl; i != buf.size(); ++i) {
+      EXPECT_EQ(buf[i], kGuardByte)
+          << "wrote past the ctrl array, capacity " << capacity;
+    }
+  }
+}
+
 TEST(Group, CountLeadingEmptyOrDeleted) {
   const std::vector<ctrl_t> empty_examples = {kEmpty, kDeleted};
   const std::vector<ctrl_t> full_examples = {0, 1, 2, 3, 5, 9, 127, kSentinel};

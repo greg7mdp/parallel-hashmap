@@ -559,7 +559,11 @@ inline void ConvertDeletedToEmptyAndFullToDeleted(
 {
     assert(ctrl[capacity] == kSentinel);
     assert(IsValidCapacity(capacity));
-    for (ctrl_t* pos = ctrl; pos != ctrl + capacity + 1; pos += Group::kWidth) {
+    if (!capacity) {
+        // ctrl_ points at the shared EmptyGroup(), which has no cloned bytes.
+        return;
+    }
+    for (ctrl_t* pos = ctrl; pos < ctrl + capacity + 1; pos += Group::kWidth) {
         Group{pos}.ConvertSpecialToEmptyAndFullToDeleted(pos);
     }
     // Copy the cloned ctrl bytes.
@@ -2086,7 +2090,6 @@ private:
 
     void drop_deletes_without_resize() PHMAP_ATTRIBUTE_NOINLINE {
         assert(IsValidCapacity(capacity_));
-        assert(!is_small());
         // Algorithm:
         // - mark all DELETED slots as EMPTY
         // - mark all FULL slots as DELETED
