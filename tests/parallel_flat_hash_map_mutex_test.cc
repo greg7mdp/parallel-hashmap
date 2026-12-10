@@ -13,6 +13,10 @@
 
 #include "parallel_hash_map_test.cc"
 
+#include <chrono>
+#include <future>
+#include <thread>
+
 namespace {
 
 // ---------------------------------------------------------------------------
@@ -70,6 +74,45 @@ TEST(LockableBaseImpl, TryToLockReportsFailure) {
     }
     EXPECT_EQ(mtx.unlocks, 0);
     EXPECT_EQ(mtx.shared_unlocks, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Comparing or swapping a map with itself pairs each submap with itself, so
+// both used to take the same submap mutex twice. These run on a helper thread
+// so a regression fails here instead of hanging the whole test binary.
+// ---------------------------------------------------------------------------
+template <class F>
+bool CompletesPromptly(F&& f) {
+    std::promise<void> done;
+    std::future<void> finished = done.get_future();
+    std::thread worker([&]() { f(); done.set_value(); });
+    if (finished.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
+        worker.detach();
+        return false;
+    }
+    worker.join();
+    return true;
+}
+
+TEST(THIS_TEST_NAME, SelfComparisonDoesNotDeadlock) {
+    // static, so a thread left stuck by a regression never sees the map go away
+    static phmap::parallel_flat_hash_map_m<int, int> m;
+    for (int i = 0; i < 128; ++i)
+        m[i] = i;
+
+    bool equal = false;
+    ASSERT_TRUE(CompletesPromptly([&]() { equal = (m == m); }));
+    EXPECT_TRUE(equal);
+}
+
+TEST(THIS_TEST_NAME, SelfSwapDoesNotDeadlock) {
+    static phmap::parallel_flat_hash_map_m<int, int> m;
+    for (int i = 0; i < 128; ++i)
+        m[i] = i;
+
+    ASSERT_TRUE(CompletesPromptly([&]() { m.swap(m); }));
+    EXPECT_EQ(m.size(), size_t{128});
+    EXPECT_EQ(m[42], 42);
 }
 
 }  // namespace
