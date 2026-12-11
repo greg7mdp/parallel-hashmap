@@ -2644,6 +2644,8 @@ protected:
 
         bool operator==(const Inner& o) const
         {
+            if (this == &o)
+                return true;
             typename Lockable::SharedLocks l(const_cast<Inner &>(*this), const_cast<Inner &>(o));
             return set_ == o.set_;
         }
@@ -3605,6 +3607,9 @@ public:
                  (!AllocTraits::propagate_on_container_swap::value ||
                   IsNoThrowSwappable<allocator_type>(typename AllocTraits::propagate_on_container_swap{})))
     {
+        if (static_cast<const void *>(this) == static_cast<const void *>(&that))
+            return;
+
         using std::swap;
         using Lockable2 = phmap::LockableImpl<Mtx2_>;
          
