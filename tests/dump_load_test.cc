@@ -1,7 +1,9 @@
 #include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <parallel_hashmap/phmap.h>
 #include <sstream>
+#include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -129,6 +131,60 @@ TEST(DumpLoad, MalformedArchiveIsRejected) {
     EXPECT_FALSE(load(1, 0));   // size without storage
     EXPECT_FALSE(load(1, 6));   // capacity not 2^n - 1
     EXPECT_FALSE(load(8, 7));   // size above max load
+}
+
+TEST(DumpLoad, TruncatedArchiveIsRejected) {
+    phmap::flat_hash_map<uint64_t, uint64_t> mp1;
+    for (uint64_t i = 0; i < 100; ++i)
+        mp1[i] = i * 1000 + 7;
+
+    std::stringstream out;
+    {
+        phmap::BinaryOutputArchive ar_out(out);
+        EXPECT_TRUE(mp1.phmap_dump(ar_out));
+    }
+    const std::string full = out.str();
+
+    // every prefix of a valid archive is short, and must be reported as such
+    for (size_t len : { size_t(0), size_t(8), 3 * sizeof(size_t), full.size() / 2,
+                        full.size() - 1 }) {
+        std::stringstream in(full.substr(0, len));
+        phmap::BinaryInputArchive ar_in(in);
+        phmap::flat_hash_map<uint64_t, uint64_t> mp2;
+        EXPECT_FALSE(mp2.phmap_load(ar_in)) << "prefix of " << len << " bytes";
+        EXPECT_EQ(mp2.size(), 0u);
+        EXPECT_EQ(std::distance(mp2.begin(), mp2.end()), 0);
+    }
+
+    std::stringstream in(full);
+    phmap::BinaryInputArchive ar_in(in);
+    phmap::flat_hash_map<uint64_t, uint64_t> mp3;
+    EXPECT_TRUE(mp3.phmap_load(ar_in));
+    EXPECT_TRUE(mp1 == mp3);
+}
+
+TEST(DumpLoad, TruncatedParallelArchiveIsRejected) {
+    phmap::parallel_flat_hash_map<uint64_t, uint32_t> mp1;
+    for (uint64_t i = 0; i < 100; ++i)
+        mp1[i] = static_cast<uint32_t>(i);
+
+    std::stringstream out;
+    {
+        phmap::BinaryOutputArchive ar_out(out);
+        EXPECT_TRUE(mp1.phmap_dump(ar_out));
+    }
+    const std::string full = out.str();
+
+    std::stringstream in(full.substr(0, full.size() / 2));
+    phmap::BinaryInputArchive ar_in(in);
+    phmap::parallel_flat_hash_map<uint64_t, uint32_t> mp2;
+    EXPECT_FALSE(mp2.phmap_load(ar_in));
+}
+
+TEST(DumpLoad, DumpToUnwritableStreamFails) {
+    phmap::flat_hash_set<uint32_t> st = { 1991, 1202 };
+    phmap::BinaryOutputArchive ar_out("./no_such_directory/dump.data");
+    EXPECT_FALSE(st.phmap_dump(ar_out));
 }
 
 }

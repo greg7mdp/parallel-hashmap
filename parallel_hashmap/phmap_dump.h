@@ -55,14 +55,16 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_dump(OutputArchive& ar) const 
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                     "value_type should be trivially copyable");
 
-    ar.saveBinary(&s_version, sizeof(size_t));
-    ar.saveBinary(&size_, sizeof(size_t));
-    ar.saveBinary(&capacity_, sizeof(size_t));
+    if (!ar.saveBinary(&s_version, sizeof(size_t)) ||
+        !ar.saveBinary(&size_, sizeof(size_t)) ||
+        !ar.saveBinary(&capacity_, sizeof(size_t)))
+        return false;
     if (size_ == 0)
         return true;
-    ar.saveBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1));
-    ar.saveBinary(slots_, sizeof(slot_type) * capacity_);
-    ar.saveBinary(&growth_left(), sizeof(size_t));
+    if (!ar.saveBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1)) ||
+        !ar.saveBinary(slots_, sizeof(slot_type) * capacity_) ||
+        !ar.saveBinary(&growth_left(), sizeof(size_t)))
+        return false;
     return true;
 }
 
@@ -73,15 +75,31 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
                     "value_type should be trivially copyable");
     raw_hash_set<Policy, Hash, Eq, Alloc>().swap(*this); // clear any existing content
 
-    size_t version = 0;
-    ar.loadBinary(&version, sizeof(size_t));
+    // a short read leaves ctrl_/slots_ holding bytes the archive never provided,
+    // so mark every slot empty and release the storage instead of keeping a
+    // table built on them. Only reached once initialize_slots() has run.
+    auto truncated = [this]() {
+        reset_ctrl(capacity_);
+        destroy_slots();
+        return false;
+    };
+
+    // read the header into locals, so a short read cannot leave size_/capacity_
+    // describing storage this table does not have.
+    size_t version = 0, sz = 0, cap = 0;
+    if (!ar.loadBinary(&version, sizeof(size_t)))
+        return false;
     if (version < s_version_base) {
         // we didn't store the version, version actually contains the size
-        size_ = version;
+        sz = version;
     } else {
-        ar.loadBinary(&size_, sizeof(size_t));
+        if (!ar.loadBinary(&sz, sizeof(size_t)))
+            return false;
     }
-    ar.loadBinary(&capacity_, sizeof(size_t));
+    if (!ar.loadBinary(&cap, sizeof(size_t)))
+        return false;
+    size_ = sz;
+    capacity_ = cap;
 
     // reject a header that no table could have produced (e.g. a size without
     // storage), as the ctrl_/slots_ reads below are sized from these fields.
@@ -98,11 +116,13 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     }
     if (size_ == 0)
         return true;
-    ar.loadBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1));
-    ar.loadBinary(slots_, sizeof(slot_type) * capacity_);
+    if (!ar.loadBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1)) ||
+        !ar.loadBinary(slots_, sizeof(slot_type) * capacity_))
+        return truncated();
     if (version >= s_version_base) {
         // growth_left should be restored after calling initialize_slots() which resets it.
-        ar.loadBinary(&growth_left(), sizeof(size_t));
+        if (!ar.loadBinary(&growth_left(), sizeof(size_t)))
+            return truncated();
     } else {
        drop_deletes_without_resize();
     }
@@ -122,7 +142,8 @@ bool parallel_hash_set<N, RefSet, Mtx_, Policy, Hash, Eq, Alloc>::phmap_dump(Out
                   "value_type should be trivially copyable");
 
     size_t submap_count = subcnt();
-    ar.saveBinary(&submap_count, sizeof(size_t));
+    if (!ar.saveBinary(&submap_count, sizeof(size_t)))
+        return false;
     for (size_t i = 0; i < sets_.size(); ++i) {
         auto& inner = sets_[i];
         typename Lockable::UniqueLock m(const_cast<Inner&>(inner));
@@ -144,7 +165,8 @@ bool parallel_hash_set<N, RefSet, Mtx_, Policy, Hash, Eq, Alloc>::phmap_load(Inp
                   "value_type should be trivially copyable");
 
     size_t submap_count = 0;
-    ar.loadBinary(&submap_count, sizeof(size_t));
+    if (!ar.loadBinary(&submap_count, sizeof(size_t)))
+        return false;
     if (submap_count != subcnt()) {
         std::cerr << "submap count(" << submap_count << ") != N(" << N << ")" << std::endl;
         return false;
@@ -196,14 +218,14 @@ public:
 
     bool saveBinary(const void *p, size_t sz) {
         os_->write(reinterpret_cast<const char*>(p), (std::streamsize)sz);
-        return true;
+        return !os_->fail();
     }
 
     template<typename V>
     typename std::enable_if<type_traits_internal::IsTriviallyCopyable<V>::value, bool>::type
     saveBinary(const V& v) {
         os_->write(reinterpret_cast<const char *>(&v), sizeof(V));
-        return true;
+        return !os_->fail();
     }
 
     template<typename Map>
@@ -239,14 +261,14 @@ public:
 
     bool loadBinary(void* p, size_t sz) {
         is_->read(reinterpret_cast<char*>(p),  (std::streamsize)sz);
-        return true;
+        return !is_->fail();
     }
 
     template<typename V>
     typename std::enable_if<type_traits_internal::IsTriviallyCopyable<V>::value, bool>::type
     loadBinary(V* v) {
         is_->read(reinterpret_cast<char *>(v), sizeof(V));
-        return true;
+        return !is_->fail();
     }
 
     template<typename Map>
