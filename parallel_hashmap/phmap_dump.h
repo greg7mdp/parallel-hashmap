@@ -40,6 +40,22 @@ struct IsTriviallyCopyable<std::pair<T1, T2>> {
 };
 }
 
+class BinaryInputArchive;
+class BinaryOutputArchive;
+
+// ------------------------------------------------------------------------
+// phmap_dump/phmap_load learn about an I/O failure of phmap's own archives
+// through this hook. Any other archive type (cereal's, or a user's own)
+// matches the default below and is assumed to succeed, exactly as before, so
+// its return value is never taken into account. A custom archive can opt in
+// by providing its own overload, which is found through ADL.
+// ------------------------------------------------------------------------
+template <class Archive>
+inline bool phmap_archive_ok(const Archive&) { return true; }
+
+inline bool phmap_archive_ok(const BinaryOutputArchive& ar);
+inline bool phmap_archive_ok(const BinaryInputArchive& ar);
+
 namespace priv {
 
 #if !defined(PHMAP_NON_DETERMINISTIC) && !defined(PHMAP_DISABLE_DUMP)
@@ -55,17 +71,17 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_dump(OutputArchive& ar) const 
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                     "value_type should be trivially copyable");
 
-    if (!ar.saveBinary(&s_version, sizeof(size_t)) ||
-        !ar.saveBinary(&size_, sizeof(size_t)) ||
-        !ar.saveBinary(&capacity_, sizeof(size_t)))
+    ar.saveBinary(&s_version, sizeof(size_t));
+    ar.saveBinary(&size_, sizeof(size_t));
+    ar.saveBinary(&capacity_, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
         return false;
     if (size_ == 0)
         return true;
-    if (!ar.saveBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1)) ||
-        !ar.saveBinary(slots_, sizeof(slot_type) * capacity_) ||
-        !ar.saveBinary(&growth_left(), sizeof(size_t)))
-        return false;
-    return true;
+    ar.saveBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1));
+    ar.saveBinary(slots_, sizeof(slot_type) * capacity_);
+    ar.saveBinary(&growth_left(), sizeof(size_t));
+    return phmap_archive_ok(ar);
 }
 
 template <class Policy, class Hash, class Eq, class Alloc>
@@ -87,16 +103,15 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     // read the header into locals, so a short read cannot leave size_/capacity_
     // describing storage this table does not have.
     size_t version = 0, sz = 0, cap = 0;
-    if (!ar.loadBinary(&version, sizeof(size_t)))
-        return false;
+    ar.loadBinary(&version, sizeof(size_t));
     if (version < s_version_base) {
         // we didn't store the version, version actually contains the size
         sz = version;
     } else {
-        if (!ar.loadBinary(&sz, sizeof(size_t)))
-            return false;
+        ar.loadBinary(&sz, sizeof(size_t));
     }
-    if (!ar.loadBinary(&cap, sizeof(size_t)))
+    ar.loadBinary(&cap, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
         return false;
     size_ = sz;
     capacity_ = cap;
@@ -116,12 +131,14 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     }
     if (size_ == 0)
         return true;
-    if (!ar.loadBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1)) ||
-        !ar.loadBinary(slots_, sizeof(slot_type) * capacity_))
+    ar.loadBinary(ctrl_,  sizeof(ctrl_t) * (capacity_ + Group::kWidth + 1));
+    ar.loadBinary(slots_, sizeof(slot_type) * capacity_);
+    if (!phmap_archive_ok(ar))
         return truncated();
     if (version >= s_version_base) {
         // growth_left should be restored after calling initialize_slots() which resets it.
-        if (!ar.loadBinary(&growth_left(), sizeof(size_t)))
+        ar.loadBinary(&growth_left(), sizeof(size_t));
+        if (!phmap_archive_ok(ar))
             return truncated();
     } else {
        drop_deletes_without_resize();
@@ -142,7 +159,8 @@ bool parallel_hash_set<N, RefSet, Mtx_, Policy, Hash, Eq, Alloc>::phmap_dump(Out
                   "value_type should be trivially copyable");
 
     size_t submap_count = subcnt();
-    if (!ar.saveBinary(&submap_count, sizeof(size_t)))
+    ar.saveBinary(&submap_count, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
         return false;
     for (size_t i = 0; i < sets_.size(); ++i) {
         auto& inner = sets_[i];
@@ -165,7 +183,8 @@ bool parallel_hash_set<N, RefSet, Mtx_, Policy, Hash, Eq, Alloc>::phmap_load(Inp
                   "value_type should be trivially copyable");
 
     size_t submap_count = 0;
-    if (!ar.loadBinary(&submap_count, sizeof(size_t)))
+    ar.loadBinary(&submap_count, sizeof(size_t));
+    if (!phmap_archive_ok(ar))
         return false;
     if (submap_count != subcnt()) {
         std::cerr << "submap count(" << submap_count << ") != N(" << N << ")" << std::endl;
@@ -234,6 +253,8 @@ public:
         return v.phmap_dump(*this);
     }
 
+    bool ok() const { return !os_->fail(); }
+
 private:
     std::ostream* os_;
     std::function<void()> destruct_;
@@ -276,11 +297,16 @@ public:
     {
         return v->phmap_load(*this);
     }
+
+    bool ok() const { return !is_->fail(); }
     
 private:
     std::istream* is_;
     std::function<void()> destruct_;
 };
+
+inline bool phmap_archive_ok(const BinaryOutputArchive& ar) { return ar.ok(); }
+inline bool phmap_archive_ok(const BinaryInputArchive& ar)  { return ar.ok(); }
 
 } // namespace phmap
 

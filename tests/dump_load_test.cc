@@ -187,6 +187,39 @@ TEST(DumpLoad, DumpToUnwritableStreamFails) {
     EXPECT_FALSE(st.phmap_dump(ar_out));
 }
 
+// an archive shaped like cereal's, whose saveBinary/loadBinary return void
+class VoidReturningArchive {
+public:
+    explicit VoidReturningArchive(std::stringstream& ss) : ss_(ss) {}
+
+    void saveBinary(const void* p, size_t sz) {
+        ss_.write(reinterpret_cast<const char*>(p), (std::streamsize)sz);
+    }
+
+    void loadBinary(void* p, size_t sz) {
+        ss_.read(reinterpret_cast<char*>(p), (std::streamsize)sz);
+    }
+
+private:
+    std::stringstream& ss_;
+};
+
+// an archive which does not report success still compiles, and phmap_dump /
+// phmap_load behave as they always did with it
+TEST(DumpLoad, ArchiveWithoutReturnValues) {
+    phmap::flat_hash_map<uint64_t, uint64_t> mp1;
+    for (uint64_t i = 0; i < 100; ++i)
+        mp1[i] = i * 1000 + 7;
+
+    std::stringstream ss;
+    VoidReturningArchive ar(ss);
+    EXPECT_TRUE(mp1.phmap_dump(ar));
+
+    phmap::flat_hash_map<uint64_t, uint64_t> mp2;
+    EXPECT_TRUE(mp2.phmap_load(ar));
+    EXPECT_TRUE(mp1 == mp2);
+}
+
 }
 }
 }
