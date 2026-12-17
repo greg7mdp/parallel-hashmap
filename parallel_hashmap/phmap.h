@@ -566,8 +566,9 @@ inline void ConvertDeletedToEmptyAndFullToDeleted(
     for (ctrl_t* pos = ctrl; pos < ctrl + capacity + 1; pos += Group::kWidth) {
         Group{pos}.ConvertSpecialToEmptyAndFullToDeleted(pos);
     }
-    // Copy the cloned ctrl bytes.
-    std::memcpy(ctrl + capacity + 1, ctrl, Group::kWidth);
+    // Copy the cloned ctrl bytes. Source and destination overlap when
+    // capacity + 1 is smaller than Group::kWidth, so this cannot be a memcpy.
+    std::memmove(ctrl + capacity + 1, ctrl, Group::kWidth);
     ctrl[capacity] = kSentinel;
 }
 
