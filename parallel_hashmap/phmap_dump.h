@@ -70,6 +70,8 @@ template<typename OutputArchive>
 bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_dump(OutputArchive& ar) const {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                     "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                    "dump/load is only supported for flat containers");
 
     ar.saveBinary(&s_version, sizeof(size_t));
     ar.saveBinary(&size_, sizeof(size_t));
@@ -89,6 +91,8 @@ template<typename InputArchive>
 bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                     "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                    "dump/load is only supported for flat containers");
     raw_hash_set<Policy, Hash, Eq, Alloc>().swap(*this); // clear any existing content
 
     // a short read leaves ctrl_/slots_ holding bytes the archive never provided,
@@ -157,6 +161,8 @@ template<typename OutputArchive>
 bool parallel_hash_set<N, RefSet, Mtx_, Policy, Hash, Eq, Alloc>::phmap_dump(OutputArchive& ar) const {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                   "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                  "dump/load is only supported for flat containers");
 
     size_t submap_count = subcnt();
     ar.saveBinary(&submap_count, sizeof(size_t));
@@ -181,6 +187,8 @@ template<typename InputArchive>
 bool parallel_hash_set<N, RefSet, Mtx_, Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     static_assert(type_traits_internal::IsTriviallyCopyable<value_type>::value,
                   "value_type should be trivially copyable");
+    static_assert(std::is_same<typename Policy::is_flat, std::true_type>::value,
+                  "dump/load is only supported for flat containers");
 
     size_t submap_count = 0;
     ar.loadBinary(&submap_count, sizeof(size_t));
