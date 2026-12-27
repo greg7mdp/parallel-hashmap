@@ -2649,7 +2649,7 @@ namespace priv {
 
             using std::swap;
             if (phmap::allocator_traits<
-                allocator_type>::propagate_on_container_copy_assignment::value) {
+                allocator_type>::propagate_on_container_move_assignment::value) {
                 // Note: `root_` also contains the allocator and the key comparator.
                 swap(root_, x.root_);
                 swap(rightmost_, x.rightmost_);

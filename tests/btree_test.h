@@ -444,6 +444,12 @@ namespace priv {
         using pointer = typename AllocTraits::pointer;
         using size_type = typename AllocTraits::size_type;
 
+        // `std::allocator` propagates on move assignment, so spell the three
+        // traits out rather than inheriting them.
+        using propagate_on_container_copy_assignment = std::false_type;
+        using propagate_on_container_move_assignment = std::false_type;
+        using propagate_on_container_swap = std::false_type;
+
         CountingAllocator() : bytes_used_(nullptr) {}
         explicit CountingAllocator(int64_t* b) : bytes_used_(b) {}
 
