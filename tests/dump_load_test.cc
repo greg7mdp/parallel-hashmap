@@ -1,8 +1,10 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <parallel_hashmap/phmap.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -131,6 +133,28 @@ TEST(DumpLoad, MalformedArchiveIsRejected) {
     EXPECT_FALSE(load(1, 0));   // size without storage
     EXPECT_FALSE(load(1, 6));   // capacity not 2^n - 1
     EXPECT_FALSE(load(8, 7));   // size above max load
+}
+
+TEST(DumpLoad, HugeCapacityIsRejected) {
+    // capacity = SIZE_MAX passes IsValidCapacity() but initialize_slots()
+    // rejects it with std::length_error. phmap_load() must roll back the
+    // header fields, so the table stays empty and destructible afterwards.
+    std::string buf;
+    auto put = [&](size_t v) { buf.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    put(s_version);
+    put(0); // size
+    put(std::numeric_limits<size_t>::max()); // capacity
+
+    std::stringstream ss(buf);
+    phmap::BinaryInputArchive ar_in(ss);
+    phmap::flat_hash_set<uint32_t> st;
+
+    EXPECT_THROW(st.phmap_load(ar_in), std::length_error);
+    EXPECT_TRUE(st.empty());
+    EXPECT_EQ(st.size(), 0u);
+    st.insert(42);
+    EXPECT_EQ(st.size(), 1u);
+    EXPECT_EQ(st.count(42), 1u);
 }
 
 TEST(DumpLoad, TruncatedArchiveIsRejected) {

@@ -130,8 +130,16 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     }
 
     if (capacity_) {
-        // allocate memory for ctrl_ and slots_
-        initialize_slots(capacity_);
+        // allocate memory for ctrl_ and slots_; if allocation throws, roll back
+        // size_/capacity_ so the table stays valid and destructible
+        PHMAP_INTERNAL_TRY {
+            initialize_slots(capacity_);
+        }
+        PHMAP_INTERNAL_CATCH_ANY {
+            size_ = 0;
+            capacity_ = 0;
+            PHMAP_INTERNAL_RETHROW;
+        }
     }
     if (size_ == 0)
         return true;
