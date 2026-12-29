@@ -2603,6 +2603,89 @@ namespace {
             phmap::btree_multimap<K, K, std::less<K>, NonAssignableCountingAlloc<V>>>();
     }
 
+    // Reports a value whose destructor runs twice. A plain live count would not,
+    // because the extra destruction is balanced out by the value emplace_value()
+    // shifts past count().
+    struct DestroyProbe {
+        static const unsigned kAlive = 0x5afe5afeu;
+        static int live;
+        static int double_destroys;
+        unsigned magic;
+        DestroyProbe() : magic(kAlive) { ++live; }
+        DestroyProbe(const DestroyProbe &) : magic(kAlive) { ++live; }
+        DestroyProbe(DestroyProbe &&) noexcept : magic(kAlive) { ++live; }
+        DestroyProbe &operator=(const DestroyProbe &) { return *this; }
+        DestroyProbe &operator=(DestroyProbe &&) noexcept { return *this; }
+        ~DestroyProbe() {
+            if (magic != kAlive) {
+                ++double_destroys;
+                return;
+            }
+            magic = 0;
+            --live;
+        }
+    };
+    int DestroyProbe::live = 0;
+    int DestroyProbe::double_destroys = 0;
+
+    // The probe is a member so that it is destroyed while the exception thrown by
+    // the copy constructor unwinds, which is what leaves the slot marked dead.
+    struct ThrowOnCopyValue {
+        static bool throw_on_copy;
+        DestroyProbe probe;
+        int id;
+        explicit ThrowOnCopyValue(int v = 0) : id(v) {}
+        ThrowOnCopyValue(const ThrowOnCopyValue &o) : probe(o.probe), id(o.id) {
+            if (throw_on_copy) throw std::runtime_error("copy failed");
+        }
+        ThrowOnCopyValue(ThrowOnCopyValue &&o) noexcept
+            : probe(std::move(o.probe)), id(o.id) {}
+        ThrowOnCopyValue &operator=(const ThrowOnCopyValue &o) {
+            probe = o.probe;
+            id = o.id;
+            return *this;
+        }
+        ThrowOnCopyValue &operator=(ThrowOnCopyValue &&o) noexcept {
+            probe = std::move(o.probe);
+            id = o.id;
+            return *this;
+        }
+    };
+    bool ThrowOnCopyValue::throw_on_copy = false;
+
+    // An insert whose element constructor throws must leave the tree holding
+    // exactly the values it held before, each of them destroyed exactly once.
+    TEST(Btree, FailedInsertLeavesTreeUnchanged) {
+        DestroyProbe::live = 0;
+        DestroyProbe::double_destroys = 0;
+        {
+            phmap::btree_map<int, ThrowOnCopyValue> m;
+            const ThrowOnCopyValue value(7);
+            for (int i = 0; i < 200; ++i) m.try_emplace(2 * i, value);
+
+            // odd keys land inside a leaf, and some of them split it first
+            for (int key = -1; key < 400; key += 2) {
+                ThrowOnCopyValue::throw_on_copy = true;
+                EXPECT_THROW(m.try_emplace(key, value), std::runtime_error);
+                ThrowOnCopyValue::throw_on_copy = false;
+
+                ASSERT_EQ(m.size(), size_t{200});
+                int seen = 0;
+                for (const auto &kv : m) {
+                    ASSERT_EQ(kv.first, 2 * seen);
+                    ASSERT_EQ(kv.second.id, 7);
+                    ++seen;
+                }
+                ASSERT_EQ(seen, 200);
+            }
+
+            EXPECT_TRUE(m.try_emplace(1, value).second);
+            EXPECT_EQ(m.size(), size_t{201});
+        }
+        EXPECT_EQ(DestroyProbe::double_destroys, 0);
+        EXPECT_EQ(DestroyProbe::live, 0);
+    }
+
 }  // namespace
 }  // namespace priv
 }  // namespace phmap
