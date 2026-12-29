@@ -307,6 +307,26 @@
     #endif
 #endif
 
+// ---------------------------------------------------------------------------
+// PHMAP_HAVE_PMR is 1 when the standard library provides std::pmr (C++17
+// <memory_resource>), in which case the phmap::pmr:: container aliases using
+// std::pmr::polymorphic_allocator are defined. The feature test macro is
+// checked rather than __has_include alone, as some standard libraries ship
+// the header but don't make std::pmr available on all deployment targets.
+// ---------------------------------------------------------------------------
+#ifndef PHMAP_HAVE_PMR
+    #if PHMAP_HAVE_CC17 && defined(__has_include)
+        #if __has_include(<version>)
+            #include <version>
+        #endif
+    #endif
+    #if PHMAP_HAVE_CC17 && defined(__cpp_lib_memory_resource)
+        #define PHMAP_HAVE_PMR 1
+    #else
+        #define PHMAP_HAVE_PMR 0
+    #endif
+#endif
+
 // #pragma message(PHMAP_VAR_NAME_VALUE(_MSVC_LANG))
 
 #if defined(_MSC_VER) && _MSC_VER >= 1910 && PHMAP_HAVE_CC17

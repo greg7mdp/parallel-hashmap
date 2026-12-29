@@ -65,6 +65,10 @@
 #include "phmap_fwd_decl.h"
 #include "phmap_base.h"
 
+#if PHMAP_HAVE_PMR
+    #include <memory_resource>
+#endif
+
 #if PHMAP_HAVE_STD_STRING_VIEW
     #include <string_view>
 #endif
@@ -4145,8 +4149,31 @@ namespace priv {
         return old_size - map.size();
     }
 
+#if PHMAP_HAVE_PMR
+    // -----------------------------------------------------------------------------
+    // btree containers using std::pmr::polymorphic_allocator, which allocate from a
+    // std::pmr::memory_resource, like std::pmr::map.
+    // -----------------------------------------------------------------------------
+    namespace pmr {
 
-}  // namespace btree
+    template <typename Key, typename Compare = phmap::Less<Key>>
+    using btree_set = phmap::btree_set<Key, Compare, std::pmr::polymorphic_allocator<Key>>;
+
+    template <typename Key, typename Compare = phmap::Less<Key>>
+    using btree_multiset = phmap::btree_multiset<Key, Compare, std::pmr::polymorphic_allocator<Key>>;
+
+    template <typename Key, typename Value, typename Compare = phmap::Less<Key>>
+    using btree_map =
+        phmap::btree_map<Key, Value, Compare, std::pmr::polymorphic_allocator<std::pair<const Key, Value>>>;
+
+    template <typename Key, typename Value, typename Compare = phmap::Less<Key>>
+    using btree_multimap =
+        phmap::btree_multimap<Key, Value, Compare, std::pmr::polymorphic_allocator<std::pair<const Key, Value>>>;
+
+    } // namespace pmr
+#endif // PHMAP_HAVE_PMR
+
+}  // namespace phmap
 
 #ifdef _MSC_VER
      #pragma warning(pop)  

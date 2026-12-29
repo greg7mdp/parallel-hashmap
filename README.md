@@ -316,6 +316,23 @@ Parallel Hashmap containers follow the thread safety rules of the Standard C++ l
 - Examples on how to use various mutex types, including boost::mutex, boost::shared_mutex and absl::Mutex can be found in `examples/bench.cc`
 
 
+## Polymorphic allocators (std::pmr)
+
+The hash and btree containers support stateful allocators, including C++17's `std::pmr::polymorphic_allocator`. For convenience, when compiling with C++17 or later, the `phmap::pmr` namespace provides aliases using it, like `std::pmr` does for the standard containers: `phmap::pmr::flat_hash_map`, `phmap::pmr::node_hash_set`, `phmap::pmr::parallel_flat_hash_map`, `phmap::pmr::btree_map`, ... (the parallel versions take the `N` and `Mutex` parameters after `Hash` and `Eq`).
+
+```c++
+#include <parallel_hashmap/phmap.h>
+#include <memory_resource>
+#include <string>
+
+std::pmr::monotonic_buffer_resource pool;
+phmap::pmr::flat_hash_map<std::pmr::string, int> m(&pool);
+m.emplace("a fairly long string, which does not fit the small string buffer", 1); // key allocated from pool too
+```
+
+These aliases are defined when the standard library provides `std::pmr` (`PHMAP_HAVE_PMR` is then `1`).
+
+
 ## Using the Parallel Hashmap from languages other than C++
 
 While C++ is the native language of the Parallel Hashmap, we welcome bindings making it available for other languages. One such implementation has been created for Python and is described below:
