@@ -2359,6 +2359,68 @@ namespace {
         }
     }
 
+
+    struct ThrowOnCopyKey {
+        static bool throw_on_copy;
+        int id;
+        explicit ThrowOnCopyKey(int v) : id(v) {}
+        ThrowOnCopyKey(const ThrowOnCopyKey &o) : id(o.id) {
+            if (throw_on_copy) throw std::runtime_error("copy failed");
+        }
+        ThrowOnCopyKey(ThrowOnCopyKey &&o) noexcept : id(o.id) {}
+        ThrowOnCopyKey &operator=(const ThrowOnCopyKey &) = default;
+        ThrowOnCopyKey &operator=(ThrowOnCopyKey &&) noexcept = default;
+        bool operator<(const ThrowOnCopyKey &o) const noexcept {
+            return id < o.id;
+        }
+    };
+    bool ThrowOnCopyKey::throw_on_copy = false;
+
+    // Regression test for #316: if constructing the first element throws,
+    // the root node allocated for it must not leak, neither when the tree
+    // is destroyed while still empty nor when a later insert succeeds.
+    TEST(Btree, FailedFirstInsertDoesNotLeakRoot) {
+        using Alloc = CountingAllocator<ThrowOnCopyKey>;
+        const ThrowOnCopyKey key(42);
+        const std::less<ThrowOnCopyKey> cmp;
+
+        int64_t bytes = 0;
+        {
+            phmap::btree_set<ThrowOnCopyKey, std::less<ThrowOnCopyKey>, Alloc>
+                s(cmp, Alloc(&bytes));
+            ThrowOnCopyKey::throw_on_copy = true;
+            EXPECT_THROW(s.insert(key), std::runtime_error);
+            ThrowOnCopyKey::throw_on_copy = false;
+            EXPECT_TRUE(s.empty());
+        }
+        EXPECT_EQ(bytes, 0);
+
+        bytes = 0;
+        {
+            phmap::btree_set<ThrowOnCopyKey, std::less<ThrowOnCopyKey>, Alloc>
+                s(cmp, Alloc(&bytes));
+            ThrowOnCopyKey::throw_on_copy = true;
+            EXPECT_THROW(s.insert(key), std::runtime_error);
+            ThrowOnCopyKey::throw_on_copy = false;
+            EXPECT_TRUE(s.insert(key).second);
+            EXPECT_EQ(s.size(), 1);
+            EXPECT_TRUE(s.find(key) != s.end());
+        }
+        EXPECT_EQ(bytes, 0);
+
+        bytes = 0;
+        {
+            phmap::btree_multiset<ThrowOnCopyKey,
+                                   std::less<ThrowOnCopyKey>, Alloc>
+                s(cmp, Alloc(&bytes));
+            ThrowOnCopyKey::throw_on_copy = true;
+            EXPECT_THROW(s.insert(key), std::runtime_error);
+            ThrowOnCopyKey::throw_on_copy = false;
+            EXPECT_TRUE(s.empty());
+        }
+        EXPECT_EQ(bytes, 0);
+    }
+
 }  // namespace
 }  // namespace priv
 }  // namespace phmap
