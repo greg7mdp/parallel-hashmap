@@ -2463,6 +2463,146 @@ namespace {
         EXPECT_EQ(bytes, 0);
     }
 
+    // Like std::pmr::polymorphic_allocator: stateful, not assignable, does not
+    // propagate, and select_on_container_copy_construction() returns a
+    // different ("default") allocator.
+    // -------------------------------------------------------------------------
+    int64_t g_default_alloc_bytes = 0;
+
+    template <typename T>
+    struct NonAssignableCountingAlloc : public CountingAllocator<T> {
+        using Base = CountingAllocator<T>;
+        using Base::Base;
+
+        NonAssignableCountingAlloc(const NonAssignableCountingAlloc &) = default;
+        NonAssignableCountingAlloc &operator=(const NonAssignableCountingAlloc &) = delete;
+
+        template <typename U>
+        NonAssignableCountingAlloc(const NonAssignableCountingAlloc<U> &other)
+            : Base(other.bytes_used_) {}
+
+        NonAssignableCountingAlloc select_on_container_copy_construction() const {
+            return NonAssignableCountingAlloc(&g_default_alloc_bytes);
+        }
+
+        template <typename U>
+        struct rebind {
+            using other = NonAssignableCountingAlloc<U>;
+        };
+    };
+
+    template <typename T>
+    void BtreeNonPropagatingAllocatorTest() {
+        using A          = typename T::allocator_type;
+        using value_type = typename T::value_type;
+        Generator<value_type> gen(1000);
+
+        int64_t bytes1 = 0, bytes2 = 0;
+        {
+            A a1(&bytes1), a2(&bytes2);
+
+            T b(a1);
+            for (int i = 0; i < 1000; ++i)
+                b.insert(gen(i));
+            EXPECT_GT(bytes1, 0);
+            EXPECT_EQ(a1, b.get_allocator());
+
+            // copy constructor uses select_on_container_copy_construction()
+            {
+                int64_t d0 = g_default_alloc_bytes;
+                T c(b);
+                EXPECT_GT(g_default_alloc_bytes, d0);
+                EXPECT_EQ(A(&g_default_alloc_bytes), c.get_allocator());
+                EXPECT_TRUE(c == b);
+            }
+
+            // allocator-extended copy
+            {
+                int64_t b1 = bytes1;
+                T c(b, a2);
+                EXPECT_EQ(b1, bytes1);
+                EXPECT_GT(bytes2, 0);
+                EXPECT_EQ(a2, c.get_allocator());
+                EXPECT_TRUE(c == b);
+            }
+            EXPECT_EQ(0, bytes2);
+
+            // allocator-extended move, same allocator: nodes are taken over
+            {
+                T c(b, a1);
+                int64_t b1 = bytes1;
+                T m(std::move(c), a1);
+                EXPECT_EQ(b1, bytes1);
+                EXPECT_EQ(a1, m.get_allocator());
+                EXPECT_TRUE(m == b);
+            }
+
+            // allocator-extended move, other allocator: values are moved one by one
+            {
+                T c(b, a1);
+                T m(std::move(c), a2);
+                EXPECT_GT(bytes2, 0);
+                EXPECT_EQ(a2, m.get_allocator());
+                EXPECT_TRUE(m == b);
+            }
+            EXPECT_EQ(0, bytes2);
+
+            // move assignment, other allocator: the allocator does not propagate
+            {
+                T c(b, a1);
+                T d(a2);
+                d = std::move(c);
+                EXPECT_EQ(a2, d.get_allocator());
+                EXPECT_TRUE(d == b);
+            }
+
+            // copy assignment: the allocator does not propagate
+            {
+                T d(a2);
+                d = b;
+                EXPECT_EQ(a2, d.get_allocator());
+                EXPECT_TRUE(d == b);
+            }
+            EXPECT_EQ(0, bytes2);
+
+            // swap, same allocator
+            {
+                T c(b, a1);
+                T d(a1);
+                d.insert(gen(0));
+                d.swap(c);
+                EXPECT_TRUE(d == b);
+                EXPECT_EQ(1u, c.size());
+            }
+
+            // range and initializer_list constructors taking only an allocator
+            {
+                T r(b.begin(), b.end(), a2);
+                EXPECT_EQ(a2, r.get_allocator());
+                EXPECT_TRUE(r == b);
+                T i({ gen(1), gen(2) }, a2);
+                EXPECT_EQ(a2, i.get_allocator());
+                EXPECT_EQ(2u, i.size());
+            }
+        }
+        EXPECT_EQ(0, bytes1);
+        EXPECT_EQ(0, bytes2);
+        EXPECT_EQ(0, g_default_alloc_bytes);
+    }
+
+    TEST(Btree, NonPropagatingAllocator) {
+        using K = int64_t;
+        using V = std::pair<const K, K>;
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_set<K, std::less<K>, NonAssignableCountingAlloc<K>>>();
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_multiset<K, std::less<K>, NonAssignableCountingAlloc<K>>>();
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_map<K, K, std::less<K>, NonAssignableCountingAlloc<V>>>();
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_multimap<K, K, std::less<K>, NonAssignableCountingAlloc<V>>>();
+    }
+
 }  // namespace
 }  // namespace priv
 }  // namespace phmap

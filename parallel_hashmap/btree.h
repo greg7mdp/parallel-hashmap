@@ -1683,6 +1683,16 @@ namespace priv {
         template <typename Btree>
         void copy_or_move_values_in_order(Btree *x);
 
+        // Dispatch on the allocator propagation traits, so that the code which
+        // assigns or swaps the allocator is only instantiated when the allocator
+        // propagates (std::pmr::polymorphic_allocator e.g. is not assignable).
+        void copy_assign_allocator(const btree &x, std::true_type) { *mutable_allocator() = x.allocator(); }
+        void copy_assign_allocator(const btree &, std::false_type) {}
+        void move_assign(btree &x, std::true_type);
+        void move_assign(btree &x, std::false_type);
+        void swap_impl(btree &x, std::true_type);
+        void swap_impl(btree &x, std::false_type);
+
         // Validates that various assumptions/requirements are true at compile time.
         constexpr static bool static_assert_validation();
 
@@ -1690,12 +1700,14 @@ namespace priv {
         btree(const key_compare &comp, const allocator_type &alloc);
 
         btree(const btree &x);
+        btree(const btree &x, const allocator_type &alloc);
         btree(btree &&x) noexcept
             : root_(std::move(x.root_)),
             rightmost_(phmap::exchange(x.rightmost_, EmptyNode())),
             size_(phmap::exchange(x.size_, 0)) {
             x.mutable_root() = EmptyNode();
         }
+        btree(btree &&x, const allocator_type &alloc);
 
         ~btree() {
             // Put static_asserts in destructor to avoid triggering them before the type
@@ -1706,7 +1718,9 @@ namespace priv {
 
         // Assign the contents of x to *this.
         btree &operator=(const btree &x);
-        btree &operator=(btree &&x) noexcept;
+        btree &operator=(btree &&x) noexcept(
+            phmap::allocator_traits<allocator_type>::propagate_on_container_move_assignment::value ||
+            phmap::allocator_traits<allocator_type>::is_always_equal::value);
 
         iterator begin() {
             return iterator(leftmost(), 0);
@@ -2517,8 +2531,29 @@ namespace priv {
         : root_(comp, alloc, EmptyNode()), rightmost_(EmptyNode()), size_(0) {}
 
     template <typename P>
-    btree<P>::btree(const btree &x) : btree(x.key_comp(), x.allocator()) {
+    btree<P>::btree(const btree &x)
+        : btree(x, phmap::allocator_traits<allocator_type>::select_on_container_copy_construction(
+                       x.allocator())) {}
+
+    template <typename P>
+    btree<P>::btree(const btree &x, const allocator_type &alloc)
+        : btree(x.key_comp(), alloc) {
         copy_or_move_values_in_order(&x);
+    }
+
+    template <typename P>
+    btree<P>::btree(btree &&x, const allocator_type &alloc)
+        : btree(x.key_comp(), alloc) {
+        if (allocator() == x.allocator()) {
+            // same allocator: take over x's nodes
+            using std::swap;
+            swap(mutable_root(), x.mutable_root());
+            swap(rightmost_, x.rightmost_);
+            swap(size_, x.size_);
+        } else {
+            // x's nodes can't be freed by our allocator: move the values one by one
+            copy_or_move_values_in_order(&x);
+        }
     }
 
     template <typename P>
@@ -2632,10 +2667,9 @@ namespace priv {
             clear();
 
             *mutable_key_comp() = x.key_comp();
-            if (phmap::allocator_traits<
-                allocator_type>::propagate_on_container_copy_assignment::value) {
-                *mutable_allocator() = x.allocator();
-            }
+            copy_assign_allocator(
+                x, std::integral_constant<bool, phmap::allocator_traits<
+                       allocator_type>::propagate_on_container_copy_assignment::value>());
 
             copy_or_move_values_in_order(&x);
         }
@@ -2643,34 +2677,42 @@ namespace priv {
     }
 
     template <typename P>
-    auto btree<P>::operator=(btree &&x) noexcept -> btree & {
+    auto btree<P>::operator=(btree &&x) noexcept(
+        phmap::allocator_traits<allocator_type>::propagate_on_container_move_assignment::value ||
+        phmap::allocator_traits<allocator_type>::is_always_equal::value) -> btree & {
         if (this != &x) {
             clear();
-
-            using std::swap;
-            if (phmap::allocator_traits<
-                allocator_type>::propagate_on_container_move_assignment::value) {
-                // Note: `root_` also contains the allocator and the key comparator.
-                swap(root_, x.root_);
-                swap(rightmost_, x.rightmost_);
-                swap(size_, x.size_);
-            } else {
-                if (allocator() == x.allocator()) {
-                    swap(mutable_root(), x.mutable_root());
-                    swap(*mutable_key_comp(), *x.mutable_key_comp());
-                    swap(rightmost_, x.rightmost_);
-                    swap(size_, x.size_);
-                } else {
-                    // We aren't allowed to propagate the allocator and the allocator is
-                    // different so we can't take over its memory. We must move each element
-                    // individually. We need both `x` and `this` to have `x`s key comparator
-                    // while moving the values so we can't swap the key comparators.
-                    *mutable_key_comp() = x.key_comp();
-                    copy_or_move_values_in_order(&x);
-                }
-            }
+            move_assign(x, std::integral_constant<bool, phmap::allocator_traits<
+                               allocator_type>::propagate_on_container_move_assignment::value>());
         }
         return *this;
+    }
+
+    template <typename P>
+    void btree<P>::move_assign(btree &x, std::true_type) {
+        // Note: `root_` also contains the allocator and the key comparator.
+        using std::swap;
+        swap(root_, x.root_);
+        swap(rightmost_, x.rightmost_);
+        swap(size_, x.size_);
+    }
+
+    template <typename P>
+    void btree<P>::move_assign(btree &x, std::false_type) {
+        using std::swap;
+        if (allocator() == x.allocator()) {
+            swap(mutable_root(), x.mutable_root());
+            swap(*mutable_key_comp(), *x.mutable_key_comp());
+            swap(rightmost_, x.rightmost_);
+            swap(size_, x.size_);
+        } else {
+            // We aren't allowed to propagate the allocator and the allocator is
+            // different so we can't take over its memory. We must move each element
+            // individually. We need both `x` and `this` to have `x`s key comparator
+            // while moving the values so we can't swap the key comparators.
+            *mutable_key_comp() = x.key_comp();
+            copy_or_move_values_in_order(&x);
+        }
     }
 
     template <typename P>
@@ -2868,18 +2910,26 @@ namespace priv {
     template <typename P>
     void btree<P>::swap(btree &x) {
         using std::swap;
-        if (phmap::allocator_traits<
-            allocator_type>::propagate_on_container_swap::value) {
-            // Note: `root_` also contains the allocator and the key comparator.
-            swap(root_, x.root_);
-        } else {
-            // It's undefined behavior if the allocators are unequal here.
-            assert(allocator() == x.allocator());
-            swap(mutable_root(), x.mutable_root());
-            swap(*mutable_key_comp(), *x.mutable_key_comp());
-        }
+        swap_impl(x, std::integral_constant<bool, phmap::allocator_traits<
+                         allocator_type>::propagate_on_container_swap::value>());
         swap(rightmost_, x.rightmost_);
         swap(size_, x.size_);
+    }
+
+    template <typename P>
+    void btree<P>::swap_impl(btree &x, std::true_type) {
+        // Note: `root_` also contains the allocator and the key comparator.
+        using std::swap;
+        swap(root_, x.root_);
+    }
+
+    template <typename P>
+    void btree<P>::swap_impl(btree &x, std::false_type) {
+        // It's undefined behavior if the allocators are unequal here.
+        assert(allocator() == x.allocator());
+        using std::swap;
+        swap(mutable_root(), x.mutable_root());
+        swap(*mutable_key_comp(), *x.mutable_key_comp());
     }
 
     template <typename P>
@@ -3299,8 +3349,14 @@ namespace priv {
         explicit btree_container(const key_compare &comp,
                                  const allocator_type &alloc = allocator_type())
             : tree_(comp, alloc) {}
+        explicit btree_container(const allocator_type &alloc)
+            : tree_(key_compare(), alloc) {}
         btree_container(const btree_container &x) = default;
         btree_container(btree_container &&x) noexcept = default;
+        btree_container(const btree_container &x, const allocator_type &alloc)
+            : tree_(x.tree_, alloc) {}
+        btree_container(btree_container &&x, const allocator_type &alloc)
+            : tree_(std::move(x.tree_), alloc) {}
         btree_container &operator=(const btree_container &x) = default;
         btree_container &operator=(btree_container &&x) noexcept(
             std::is_nothrow_move_assignable<Tree>::value) = default;
@@ -3459,6 +3515,11 @@ namespace priv {
             : super_type(comp, alloc) {
             insert(b, e);
         }
+
+        template <class InputIterator>
+        btree_set_container(InputIterator b, InputIterator e,
+                            const allocator_type &alloc)
+            : btree_set_container(b, e, key_compare(), alloc) {}
 
         btree_set_container(std::initializer_list<init_type> init,
                             const key_compare &comp = key_compare(),
@@ -3708,11 +3769,20 @@ namespace priv {
             insert(b, e);
         }
 
+        template <class InputIterator>
+        btree_multiset_container(InputIterator b, InputIterator e,
+                                 const allocator_type &alloc)
+            : btree_multiset_container(b, e, key_compare(), alloc) {}
+
         // Initializer list constructor.
         btree_multiset_container(std::initializer_list<init_type> init,
                                  const key_compare &comp = key_compare(),
                                  const allocator_type &alloc = allocator_type())
             : btree_multiset_container(init.begin(), init.end(), comp, alloc) {}
+
+        btree_multiset_container(std::initializer_list<init_type> init,
+                                 const allocator_type &alloc)
+            : btree_multiset_container(init.begin(), init.end(), key_compare(), alloc) {}
 
         // Lookup routines.
         template <typename K = key_type>
