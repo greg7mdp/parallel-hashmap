@@ -566,8 +566,9 @@ inline void ConvertDeletedToEmptyAndFullToDeleted(
     for (ctrl_t* pos = ctrl; pos < ctrl + capacity + 1; pos += Group::kWidth) {
         Group{pos}.ConvertSpecialToEmptyAndFullToDeleted(pos);
     }
-    // Copy the cloned ctrl bytes.
-    std::memcpy(ctrl + capacity + 1, ctrl, Group::kWidth);
+    // Copy the cloned ctrl bytes. Source and destination overlap when
+    // capacity + 1 is smaller than Group::kWidth, so this cannot be a memcpy.
+    std::memmove(ctrl + capacity + 1, ctrl, Group::kWidth);
     ctrl[capacity] = kSentinel;
 }
 
@@ -2327,7 +2328,10 @@ private:
 
     // Reset all ctrl bytes back to kEmpty, except the sentinel.
     void reset_ctrl(size_t new_capacity) {
-        std::memset(ctrl_, kEmpty, new_capacity + Group::kWidth);
+        // MakeLayout() sizes the ctrl array `new_capacity + Group::kWidth + 1`
+        // bytes, set_ctrl() mirrors into that last byte, and phmap_dump() writes
+        // the whole array out, so initialize all of it.
+        std::memset(ctrl_, kEmpty, new_capacity + Group::kWidth + 1);
         ctrl_[new_capacity] = kSentinel;
         SanitizerPoisonMemoryRegion(slots_, sizeof(slot_type) * new_capacity);
     }
