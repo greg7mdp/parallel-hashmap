@@ -659,6 +659,25 @@ namespace {
         DoTest("identical: ", &container, identical_values);
     }
 
+    // Propagates on copy assignment but not on move assignment.
+    template <typename T>
+    struct CopyAssignPropagatingCountingAlloc : public CountingAllocator<T> {
+        using propagate_on_container_copy_assignment = std::true_type;
+        using propagate_on_container_move_assignment = std::false_type;
+
+        using Base = CountingAllocator<T>;
+        using Base::Base;
+
+        template <typename U>
+        explicit CopyAssignPropagatingCountingAlloc(const CopyAssignPropagatingCountingAlloc<U> &other)
+            : Base(other.bytes_used_) {}
+
+        template <typename U>
+        struct rebind {
+            using other = CopyAssignPropagatingCountingAlloc<U>;
+        };
+    };
+
     template <typename T>
     struct PropagatingCountingAlloc : public CountingAllocator<T> {
         using propagate_on_container_copy_assignment = std::true_type;
@@ -2309,6 +2328,29 @@ namespace {
             set2 = std::move(set1);
             EXPECT_GE(tracker.moves(), 100);
         }
+    }
+
+    TEST(Btree, MoveAssignmentAllocatorNonPropagation) {
+        InstanceTracker tracker;
+
+        int64_t bytes1 = 0, bytes2 = 0;
+        CopyAssignPropagatingCountingAlloc<MovableOnlyInstance> allocator1(&bytes1);
+        CopyAssignPropagatingCountingAlloc<MovableOnlyInstance> allocator2(&bytes2);
+        std::less<MovableOnlyInstance> cmp;
+
+        // The allocator propagates on copy assignment but not on move assignment,
+        // and the two allocators are not equal, so the move assignment below may
+        // neither adopt set1's allocator nor take over the nodes it owns.
+        phmap::btree_set<MovableOnlyInstance, std::less<MovableOnlyInstance>,
+                         CopyAssignPropagatingCountingAlloc<MovableOnlyInstance>>
+            set1(cmp, allocator1), set2(cmp, allocator2);
+
+        for (int i = 0; i < 100; ++i) set1.insert(MovableOnlyInstance(i));
+
+        tracker.ResetCopiesMovesSwaps();
+        set2 = std::move(set1);
+        EXPECT_TRUE(set2.get_allocator() == allocator2);
+        EXPECT_GE(tracker.moves(), 100);
     }
 
     TEST(Btree, EmptyTree) {
