@@ -1,0 +1,230 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_CXX_EXTENSIONS": "OFF",
+                "PHMAP_BUILD_TESTS": "ON",
+                "PHMAP_BUILD_EXAMPLES": "ON"
+            }
+        },
+        {
+            "name": "unix-base",
+            "hidden": true,
+            "inherits": "base",
+            "condition": {
+                "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows"
+            }
+        },
+        {
+            "name": "msvc-base",
+            "hidden": true,
+            "inherits": "base",
+            "description": "Run from a VS Developer Command Prompt (needs cl and ninja)",
+            "cacheVariables": { "CMAKE_CXX_COMPILER": "cl" },
+            "condition": {
+                "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"
+            }
+        },
+
+        { "name": "gcc", "hidden": true, "cacheVariables": { "CMAKE_CXX_COMPILER": "g++" } },
+        { "name": "clang", "hidden": true,
+          "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" } },
+
+        { "name": "cxx11-unix", "hidden": true,
+          "environment": { "CXXFLAGS": "-std=c++11" },
+          "cacheVariables": { "CMAKE_CXX_STANDARD": "11" } },
+        { "name": "cxx17-unix", "hidden": true,
+          "environment": { "CXXFLAGS": "-std=c++17" },
+          "cacheVariables": { "CMAKE_CXX_STANDARD": "17" } },
+        { "name": "cxx14-msvc", "hidden": true,
+          "environment": { "CXXFLAGS": "/std:c++14" },
+          "cacheVariables": { "CMAKE_CXX_STANDARD": "14" } },
+        { "name": "cxxlatest-msvc", "hidden": true,
+          "environment": { "CXXFLAGS": "/std:c++latest" },
+          "cacheVariables": { "CMAKE_CXX_STANDARD": "23" } },
+
+        { "name": "release", "hidden": true,
+          "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+        { "name": "debug", "hidden": true,
+          "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+        { "name": "release-unix", "hidden": true, "inherits": "release",
+          "cacheVariables": { "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG" } },
+        { "name": "debug-unix", "hidden": true, "inherits": "debug" },
+
+        { "name": "gcc-cxx11-release", "displayName": "GCC C++11 Release",
+          "inherits": ["unix-base", "gcc", "cxx11-unix", "release-unix"] },
+        { "name": "gcc-cxx11-debug", "displayName": "GCC C++11 Debug",
+          "inherits": ["unix-base", "gcc", "cxx11-unix", "debug-unix"] },
+        { "name": "gcc-cxx17-release", "displayName": "GCC C++17 Release",
+          "inherits": ["unix-base", "gcc", "cxx17-unix", "release-unix"] },
+        { "name": "gcc-cxx17-debug", "displayName": "GCC C++17 Debug",
+          "inherits": ["unix-base", "gcc", "cxx17-unix", "debug-unix"] },
+        { "name": "clang-cxx11-release", "displayName": "Clang C++11 Release",
+          "inherits": ["unix-base", "clang", "cxx11-unix", "release-unix"] },
+        { "name": "clang-cxx11-debug", "displayName": "Clang C++11 Debug",
+          "inherits": ["unix-base", "clang", "cxx11-unix", "debug-unix"] },
+        { "name": "clang-cxx17-release", "displayName": "Clang C++17 Release",
+          "inherits": ["unix-base", "clang", "cxx17-unix", "release-unix"] },
+        { "name": "clang-cxx17-debug", "displayName": "Clang C++17 Debug",
+          "inherits": ["unix-base", "clang", "cxx17-unix", "debug-unix"] },
+        { "name": "msvc-cxx14-release", "displayName": "MSVC C++14 Release",
+          "inherits": ["msvc-base", "cxx14-msvc", "release"] },
+        { "name": "msvc-cxx14-debug", "displayName": "MSVC C++14 Debug",
+          "inherits": ["msvc-base", "cxx14-msvc", "debug"] },
+        { "name": "msvc-cxxlatest-release", "displayName": "MSVC C++latest Release",
+          "inherits": ["msvc-base", "cxxlatest-msvc", "release"] },
+        { "name": "msvc-cxxlatest-debug", "displayName": "MSVC C++latest Debug",
+          "inherits": ["msvc-base", "cxxlatest-msvc", "debug"] }
+    ],
+    "buildPresets": [
+        { "name": "gcc-cxx11-release", "configurePreset": "gcc-cxx11-release" },
+        { "name": "gcc-cxx11-debug", "configurePreset": "gcc-cxx11-debug" },
+        { "name": "gcc-cxx17-release", "configurePreset": "gcc-cxx17-release" },
+        { "name": "gcc-cxx17-debug", "configurePreset": "gcc-cxx17-debug" },
+        { "name": "clang-cxx11-release", "configurePreset": "clang-cxx11-release" },
+        { "name": "clang-cxx11-debug", "configurePreset": "clang-cxx11-debug" },
+        { "name": "clang-cxx17-release", "configurePreset": "clang-cxx17-release" },
+        { "name": "clang-cxx17-debug", "configurePreset": "clang-cxx17-debug" },
+        { "name": "msvc-cxx14-release", "configurePreset": "msvc-cxx14-release" },
+        { "name": "msvc-cxx14-debug", "configurePreset": "msvc-cxx14-debug" },
+        { "name": "msvc-cxxlatest-release", "configurePreset": "msvc-cxxlatest-release" },
+        { "name": "msvc-cxxlatest-debug", "configurePreset": "msvc-cxxlatest-debug" }
+    ],
+    "testPresets": [
+        {
+            "name": "test-base",
+            "hidden": true,
+            "output": { "outputOnFailure": true },
+            "execution": { "noTestsAction": "error" }
+        },
+        { "name": "gcc-cxx11-release", "configurePreset": "gcc-cxx11-release",
+          "inherits": "test-base" },
+        { "name": "gcc-cxx11-debug", "configurePreset": "gcc-cxx11-debug",
+          "inherits": "test-base" },
+        { "name": "gcc-cxx17-release", "configurePreset": "gcc-cxx17-release",
+          "inherits": "test-base" },
+        { "name": "gcc-cxx17-debug", "configurePreset": "gcc-cxx17-debug",
+          "inherits": "test-base" },
+        { "name": "clang-cxx11-release", "configurePreset": "clang-cxx11-release",
+          "inherits": "test-base" },
+        { "name": "clang-cxx11-debug", "configurePreset": "clang-cxx11-debug",
+          "inherits": "test-base" },
+        { "name": "clang-cxx17-release", "configurePreset": "clang-cxx17-release",
+          "inherits": "test-base" },
+        { "name": "clang-cxx17-debug", "configurePreset": "clang-cxx17-debug",
+          "inherits": "test-base" },
+        { "name": "msvc-cxx14-release", "configurePreset": "msvc-cxx14-release",
+          "inherits": "test-base" },
+        { "name": "msvc-cxx14-debug", "configurePreset": "msvc-cxx14-debug",
+          "inherits": "test-base" },
+        { "name": "msvc-cxxlatest-release", "configurePreset": "msvc-cxxlatest-release",
+          "inherits": "test-base" },
+        { "name": "msvc-cxxlatest-debug", "configurePreset": "msvc-cxxlatest-debug",
+          "inherits": "test-base" }
+    ],
+    "workflowPresets": [
+        {
+            "name": "gcc-cxx11-release",
+            "steps": [
+                { "type": "configure", "name": "gcc-cxx11-release" },
+                { "type": "build", "name": "gcc-cxx11-release" },
+                { "type": "test", "name": "gcc-cxx11-release" }
+            ]
+        },
+        {
+            "name": "gcc-cxx11-debug",
+            "steps": [
+                { "type": "configure", "name": "gcc-cxx11-debug" },
+                { "type": "build", "name": "gcc-cxx11-debug" },
+                { "type": "test", "name": "gcc-cxx11-debug" }
+            ]
+        },
+        {
+            "name": "gcc-cxx17-release",
+            "steps": [
+                { "type": "configure", "name": "gcc-cxx17-release" },
+                { "type": "build", "name": "gcc-cxx17-release" },
+                { "type": "test", "name": "gcc-cxx17-release" }
+            ]
+        },
+        {
+            "name": "gcc-cxx17-debug",
+            "steps": [
+                { "type": "configure", "name": "gcc-cxx17-debug" },
+                { "type": "build", "name": "gcc-cxx17-debug" },
+                { "type": "test", "name": "gcc-cxx17-debug" }
+            ]
+        },
+        {
+            "name": "clang-cxx11-release",
+            "steps": [
+                { "type": "configure", "name": "clang-cxx11-release" },
+                { "type": "build", "name": "clang-cxx11-release" },
+                { "type": "test", "name": "clang-cxx11-release" }
+            ]
+        },
+        {
+            "name": "clang-cxx11-debug",
+            "steps": [
+                { "type": "configure", "name": "clang-cxx11-debug" },
+                { "type": "build", "name": "clang-cxx11-debug" },
+                { "type": "test", "name": "clang-cxx11-debug" }
+            ]
+        },
+        {
+            "name": "clang-cxx17-release",
+            "steps": [
+                { "type": "configure", "name": "clang-cxx17-release" },
+                { "type": "build", "name": "clang-cxx17-release" },
+                { "type": "test", "name": "clang-cxx17-release" }
+            ]
+        },
+        {
+            "name": "clang-cxx17-debug",
+            "steps": [
+                { "type": "configure", "name": "clang-cxx17-debug" },
+                { "type": "build", "name": "clang-cxx17-debug" },
+                { "type": "test", "name": "clang-cxx17-debug" }
+            ]
+        },
+        {
+            "name": "msvc-cxx14-release",
+            "steps": [
+                { "type": "configure", "name": "msvc-cxx14-release" },
+                { "type": "build", "name": "msvc-cxx14-release" },
+                { "type": "test", "name": "msvc-cxx14-release" }
+            ]
+        },
+        {
+            "name": "msvc-cxx14-debug",
+            "steps": [
+                { "type": "configure", "name": "msvc-cxx14-debug" },
+                { "type": "build", "name": "msvc-cxx14-debug" },
+                { "type": "test", "name": "msvc-cxx14-debug" }
+            ]
+        },
+        {
+            "name": "msvc-cxxlatest-release",
+            "steps": [
+                { "type": "configure", "name": "msvc-cxxlatest-release" },
+                { "type": "build", "name": "msvc-cxxlatest-release" },
+                { "type": "test", "name": "msvc-cxxlatest-release" }
+            ]
+        },
+        {
+            "name": "msvc-cxxlatest-debug",
+            "steps": [
+                { "type": "configure", "name": "msvc-cxxlatest-debug" },
+                { "type": "build", "name": "msvc-cxxlatest-debug" },
+                { "type": "test", "name": "msvc-cxxlatest-debug" }
+            ]
+        }
+    ]
+}

@@ -2,6 +2,7 @@
 
 #include "gtest/gtest.h"
 
+#include "parallel_hashmap/btree.h"
 #include "parallel_hashmap/phmap.h"
 
 namespace phmap {
@@ -47,6 +48,28 @@ TEST(EraseIf, ParallelFlatHashMap_uint64_uint32) {
 }
 
 }
+
+TEST(EraseIf, BtreeContainersReturnCount) {
+    auto even = [](int v) { return v % 2 == 0; };
+    auto even_key = [](const std::pair<const int, int>& v) { return v.first % 2 == 0; };
+
+    phmap::btree_set<int> set = { 1, 2, 3, 4 };
+    EXPECT_EQ(erase_if(set, even), 2u);
+    EXPECT_EQ(set.size(), 2u);
+
+    phmap::btree_multiset<int> mset = { 1, 2, 2, 3 };
+    EXPECT_EQ(erase_if(mset, even), 2u);
+    EXPECT_EQ(mset.size(), 2u);
+
+    phmap::btree_map<int, int> map = { {1, 0}, {2, 0}, {3, 0} };
+    EXPECT_EQ(erase_if(map, even_key), 1u);
+    EXPECT_EQ(map.size(), 2u);
+
+    phmap::btree_multimap<int, int> mmap = { {2, 0}, {2, 1}, {3, 0} };
+    EXPECT_EQ(erase_if(mmap, even_key), 2u);
+    EXPECT_EQ(mmap.size(), 1u);
+}
+
 }
 }
 

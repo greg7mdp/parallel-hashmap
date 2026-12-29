@@ -7,29 +7,25 @@ on:
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest]
-        flags: ["/std:c++11", "/std:c++latest"]
-        optimize: [/O2]
+        std: [cxx14, cxxlatest]
+        build_type: [release]
 
     env:
-      CXXFLAGS: ${{ matrix.flags }} ${{ matrix.optimize }}
-      CTEST_OUTPUT_ON_FAILURE: 1
-      CTEST_NO_TESTS_ACTION: error
+      PRESET: msvc-${{ matrix.std }}-${{ matrix.build_type }}
+      VERBOSE: 1
       CTEST_PARALLEL_LEVEL: 0
-      CMAKE_BUILD_PARALLEL_LEVEL: 4
 
     steps:
     - name: Checkout
       uses: actions/checkout@v4
 
-    - name: CMake configure
-      run: cmake -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON -B build
+    # Puts cl.exe on PATH (needed by the Ninja generator)
+    - name: Set up MSVC environment
+      uses: ilammy/msvc-dev-cmd@v1
 
-    - name: CMake build
-      run: cmake --build build --config Release
-
-    - name: CMake test
-      run: ctest --test-dir build -C Release
+    - name: Configure, build and test
+      run: cmake --workflow --preset ${{ env.PRESET }}
