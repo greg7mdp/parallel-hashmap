@@ -2985,9 +2985,17 @@ public:
     }
 
     parallel_hash_set(parallel_hash_set&& that, const allocator_type& a)
-    {
-        for (size_t i=0; i<num_tables; ++i)
-            sets_[i].set_ = { std::move(that.sets_[i]).set_, a };
+        : parallel_hash_set(0, that.hash_ref(), that.eq_ref(), a) {
+        // The submaps are created with `a` above. Don't move-assign into them:
+        // when the allocator does not propagate on move assignment (e.g.
+        // std::pmr::polymorphic_allocator), the submap would keep its own
+        // allocator and move the elements one by one. Instead, build the new
+        // submap with `a` (it takes over `that`'s memory if the allocators
+        // compare equal) and swap it in (cheap, as both have the same allocator).
+        for (size_t i=0; i<num_tables; ++i) {
+            EmbeddedSet tmp(std::move(that.sets_[i].set_), a);
+            sets_[i].set_.swap(tmp);
+        }
     }
 
     parallel_hash_set& operator=(const parallel_hash_set& that) {

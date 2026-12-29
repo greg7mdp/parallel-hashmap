@@ -424,6 +424,66 @@ TEST_F(PropagateOnAll, Swap) {
   EXPECT_EQ(0, it->num_copies());
 }
 
+// parallel_hash_set must build its submaps with the allocator it is given
+// when moved, even if the allocator does not propagate on move assignment.
+// -------------------------------------------------------------------------
+template <int Spec>
+class ParallelPropagateTest : public ::testing::Test {
+ protected:
+  using Alloc = CheckedAlloc<int32_t, Spec>;
+  using PSet = phmap::parallel_flat_hash_set<int32_t, phmap::Hash<int32_t>,
+                                             std::equal_to<int32_t>, Alloc>;
+
+  static constexpr int32_t kNum = 1000;
+
+  ParallelPropagateTest() : a1(1), a2(2), p(0, phmap::Hash<int32_t>(), std::equal_to<int32_t>(), a1) {
+    for (int32_t i = 0; i < kNum; ++i) p.insert(i);
+  }
+
+  // all submaps of `s` allocate from `a`: growing `s` uses `a` only
+  static void CheckUses(PSet& s, const Alloc& a, const Alloc& other) {
+    EXPECT_EQ(a, s.get_allocator());
+    size_t n = a.num_allocs(), m = other.num_allocs();
+    for (int32_t i = kNum; i < 20 * kNum; ++i) s.insert(i);
+    EXPECT_GT(a.num_allocs(), n + 16);   // every submap grew
+    EXPECT_EQ(m, other.num_allocs());
+    EXPECT_EQ(size_t(20 * kNum), s.size());
+  }
+
+  Alloc a1, a2;
+  PSet p;
+};
+
+using ParallelNoPropagateOnMove =
+    ParallelPropagateTest<kPropagateOnCopy | kPropagateOnSwap>;
+using ParallelPropagateOnAll = ParallelPropagateTest<
+    kPropagateOnCopy | kPropagateOnMove | kPropagateOnSwap>;
+
+#define PHMAP_PARALLEL_MOVE_TESTS(Fixture)                       \
+  TEST_F(Fixture, MoveConstructor) {                             \
+    size_t n = a1.num_allocs();                                  \
+    PSet u(std::move(p));                                        \
+    EXPECT_EQ(n, a1.num_allocs()); /* memory taken over */       \
+    EXPECT_EQ(size_t(kNum), u.size());                           \
+    CheckUses(u, a1, a2);                                        \
+  }                                                              \
+  TEST_F(Fixture, MoveConstructorWithSameAlloc) {                \
+    size_t n = a1.num_allocs();                                  \
+    PSet u(std::move(p), a1);                                    \
+    EXPECT_EQ(n, a1.num_allocs());                               \
+    EXPECT_EQ(size_t(kNum), u.size());                           \
+    CheckUses(u, a1, a2);                                        \
+  }                                                              \
+  TEST_F(Fixture, MoveConstructorWithDifferentAlloc) {           \
+    PSet u(std::move(p), a2);                                    \
+    EXPECT_EQ(size_t(kNum), u.size());                           \
+    for (int32_t i = 0; i < kNum; ++i) EXPECT_TRUE(u.contains(i)); \
+    CheckUses(u, a2, a1);                                        \
+  }
+
+PHMAP_PARALLEL_MOVE_TESTS(ParallelNoPropagateOnMove)
+PHMAP_PARALLEL_MOVE_TESTS(ParallelPropagateOnAll)
+
 }  // namespace
 }  // namespace priv
 }  // namespace phmap
