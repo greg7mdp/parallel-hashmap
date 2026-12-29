@@ -659,6 +659,25 @@ namespace {
         DoTest("identical: ", &container, identical_values);
     }
 
+    // Propagates on copy assignment but not on move assignment.
+    template <typename T>
+    struct CopyAssignPropagatingCountingAlloc : public CountingAllocator<T> {
+        using propagate_on_container_copy_assignment = std::true_type;
+        using propagate_on_container_move_assignment = std::false_type;
+
+        using Base = CountingAllocator<T>;
+        using Base::Base;
+
+        template <typename U>
+        explicit CopyAssignPropagatingCountingAlloc(const CopyAssignPropagatingCountingAlloc<U> &other)
+            : Base(other.bytes_used_) {}
+
+        template <typename U>
+        struct rebind {
+            using other = CopyAssignPropagatingCountingAlloc<U>;
+        };
+    };
+
     template <typename T>
     struct PropagatingCountingAlloc : public CountingAllocator<T> {
         using propagate_on_container_copy_assignment = std::true_type;
@@ -2311,6 +2330,29 @@ namespace {
         }
     }
 
+    TEST(Btree, MoveAssignmentAllocatorNonPropagation) {
+        InstanceTracker tracker;
+
+        int64_t bytes1 = 0, bytes2 = 0;
+        CopyAssignPropagatingCountingAlloc<MovableOnlyInstance> allocator1(&bytes1);
+        CopyAssignPropagatingCountingAlloc<MovableOnlyInstance> allocator2(&bytes2);
+        std::less<MovableOnlyInstance> cmp;
+
+        // The allocator propagates on copy assignment but not on move assignment,
+        // and the two allocators are not equal, so the move assignment below may
+        // neither adopt set1's allocator nor take over the nodes it owns.
+        phmap::btree_set<MovableOnlyInstance, std::less<MovableOnlyInstance>,
+                         CopyAssignPropagatingCountingAlloc<MovableOnlyInstance>>
+            set1(cmp, allocator1), set2(cmp, allocator2);
+
+        for (int i = 0; i < 100; ++i) set1.insert(MovableOnlyInstance(i));
+
+        tracker.ResetCopiesMovesSwaps();
+        set2 = std::move(set1);
+        EXPECT_TRUE(set2.get_allocator() == allocator2);
+        EXPECT_GE(tracker.moves(), 100);
+    }
+
     TEST(Btree, EmptyTree) {
         phmap::btree_set<int> s;
         EXPECT_TRUE(s.empty());
@@ -2357,6 +2399,68 @@ namespace {
             erase_if(s, &IsEven);
             EXPECT_THAT(s, ElementsAre(1, 3, 5));
         }
+    }
+
+
+    struct ThrowOnCopyKey {
+        static bool throw_on_copy;
+        int id;
+        explicit ThrowOnCopyKey(int v) : id(v) {}
+        ThrowOnCopyKey(const ThrowOnCopyKey &o) : id(o.id) {
+            if (throw_on_copy) throw std::runtime_error("copy failed");
+        }
+        ThrowOnCopyKey(ThrowOnCopyKey &&o) noexcept : id(o.id) {}
+        ThrowOnCopyKey &operator=(const ThrowOnCopyKey &) = default;
+        ThrowOnCopyKey &operator=(ThrowOnCopyKey &&) noexcept = default;
+        bool operator<(const ThrowOnCopyKey &o) const noexcept {
+            return id < o.id;
+        }
+    };
+    bool ThrowOnCopyKey::throw_on_copy = false;
+
+    // Regression test for #316: if constructing the first element throws,
+    // the root node allocated for it must not leak, neither when the tree
+    // is destroyed while still empty nor when a later insert succeeds.
+    TEST(Btree, FailedFirstInsertDoesNotLeakRoot) {
+        using Alloc = CountingAllocator<ThrowOnCopyKey>;
+        const ThrowOnCopyKey key(42);
+        const std::less<ThrowOnCopyKey> cmp;
+
+        int64_t bytes = 0;
+        {
+            phmap::btree_set<ThrowOnCopyKey, std::less<ThrowOnCopyKey>, Alloc>
+                s(cmp, Alloc(&bytes));
+            ThrowOnCopyKey::throw_on_copy = true;
+            EXPECT_THROW(s.insert(key), std::runtime_error);
+            ThrowOnCopyKey::throw_on_copy = false;
+            EXPECT_TRUE(s.empty());
+        }
+        EXPECT_EQ(bytes, 0);
+
+        bytes = 0;
+        {
+            phmap::btree_set<ThrowOnCopyKey, std::less<ThrowOnCopyKey>, Alloc>
+                s(cmp, Alloc(&bytes));
+            ThrowOnCopyKey::throw_on_copy = true;
+            EXPECT_THROW(s.insert(key), std::runtime_error);
+            ThrowOnCopyKey::throw_on_copy = false;
+            EXPECT_TRUE(s.insert(key).second);
+            EXPECT_EQ(s.size(), 1);
+            EXPECT_TRUE(s.find(key) != s.end());
+        }
+        EXPECT_EQ(bytes, 0);
+
+        bytes = 0;
+        {
+            phmap::btree_multiset<ThrowOnCopyKey,
+                                   std::less<ThrowOnCopyKey>, Alloc>
+                s(cmp, Alloc(&bytes));
+            ThrowOnCopyKey::throw_on_copy = true;
+            EXPECT_THROW(s.insert(key), std::runtime_error);
+            ThrowOnCopyKey::throw_on_copy = false;
+            EXPECT_TRUE(s.empty());
+        }
+        EXPECT_EQ(bytes, 0);
     }
 
 }  // namespace

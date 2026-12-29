@@ -2525,7 +2525,7 @@ namespace priv {
     template <typename... Args>
     auto btree<P>::insert_unique(const key_type &key, Args &&... args)
         -> std::pair<iterator, bool> {
-        if (empty()) {
+        if (root() == EmptyNode()) {
             mutable_root() = rightmost_ = new_leaf_root_node(1);
         }
 
@@ -2584,7 +2584,7 @@ namespace priv {
     template <typename P>
     template <typename ValueType>
     auto btree<P>::insert_multi(const key_type &key, ValueType &&v) -> iterator {
-        if (empty()) {
+        if (root() == EmptyNode()) {
             mutable_root() = rightmost_ = new_leaf_root_node(1);
         }
 
@@ -2649,7 +2649,7 @@ namespace priv {
 
             using std::swap;
             if (phmap::allocator_traits<
-                allocator_type>::propagate_on_container_copy_assignment::value) {
+                allocator_type>::propagate_on_container_move_assignment::value) {
                 // Note: `root_` also contains the allocator and the key comparator.
                 swap(root_, x.root_);
                 swap(rightmost_, x.rightmost_);
@@ -2855,7 +2855,9 @@ namespace priv {
 
     template <typename P>
     void btree<P>::clear() {
-        if (!empty()) {
+        // The root node may exist even when size_ is 0, if constructing the
+        // first element threw after the root was allocated.
+        if (root() != EmptyNode()) {
             internal_clear(root());
         }
         mutable_root() = EmptyNode();
@@ -3875,7 +3877,8 @@ namespace priv {
     // Erases all elements that satisfy the predicate pred from the container.
     // ----------------------------------------------------------------------
     template <typename K, typename C, typename A, typename Pred>
-    void erase_if(btree_set<K, C, A> &set, Pred pred) {
+    std::size_t erase_if(btree_set<K, C, A> &set, Pred pred) {
+        const auto old_size = set.size();
         for (auto it = set.begin(); it != set.end();) {
             if (pred(*it)) {
                 it = set.erase(it);
@@ -3883,6 +3886,7 @@ namespace priv {
                 ++it;
             }
         }
+        return old_size - set.size();
     }
 
     // ----------------------------------------------------------------------
@@ -3934,7 +3938,8 @@ namespace priv {
     // Erases all elements that satisfy the predicate pred from the container.
     // ----------------------------------------------------------------------
     template <typename K, typename C, typename A, typename Pred>
-    void erase_if(btree_multiset<K, C, A> &set, Pred pred) {
+    std::size_t erase_if(btree_multiset<K, C, A> &set, Pred pred) {
+        const auto old_size = set.size();
         for (auto it = set.begin(); it != set.end();) {
             if (pred(*it)) {
                 it = set.erase(it);
@@ -3942,6 +3947,7 @@ namespace priv {
                 ++it;
             }
         }
+        return old_size - set.size();
     }
 
 
@@ -3996,7 +4002,8 @@ namespace priv {
 
     // ----------------------------------------------------------------------
     template <typename K, typename V, typename C, typename A, typename Pred>
-    void erase_if(btree_map<K, V, C, A> &map, Pred pred) {
+    std::size_t erase_if(btree_map<K, V, C, A> &map, Pred pred) {
+        const auto old_size = map.size();
         for (auto it = map.begin(); it != map.end();) {
             if (pred(*it)) {
                 it = map.erase(it);
@@ -4004,6 +4011,7 @@ namespace priv {
                 ++it;
             }
         }
+        return old_size - map.size();
     }
 
     // ----------------------------------------------------------------------
@@ -4055,7 +4063,8 @@ namespace priv {
     // Erases all elements that satisfy the predicate pred from the container.
     // ----------------------------------------------------------------------
     template <typename K, typename V, typename C, typename A, typename Pred>
-    void erase_if(btree_multimap<K, V, C, A> &map, Pred pred) {
+    std::size_t erase_if(btree_multimap<K, V, C, A> &map, Pred pred) {
+        const auto old_size = map.size();
         for (auto it = map.begin(); it != map.end();) {
             if (pred(*it)) {
                 it = map.erase(it);
@@ -4063,6 +4072,7 @@ namespace priv {
                 ++it;
             }
         }
+        return old_size - map.size();
     }
 
 
