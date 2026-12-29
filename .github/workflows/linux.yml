@@ -7,31 +7,29 @@ on:
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
+    # GitHub has no NixOS runners, so install Nix on Ubuntu and build inside the
+    # repo's shell.nix: same nixpkgs toolchain (cmake, ninja, gcc, clang) as NixOS.
+    runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        compiler: [g++, clang++]
-        flags: [-std=c++11, -std=c++17]
-        optimize: [-O2]
+        compiler: [gcc, clang]
+        std: [cxx11, cxx17]
+        build_type: [release]
 
     env:
-      CXX: ${{ matrix.compiler }}
-      CXXFLAGS: ${{ matrix.flags }} ${{ matrix.optimize }}
-      CTEST_OUTPUT_ON_FAILURE: 1
-      CTEST_NO_TESTS_ACTION: error
+      PRESET: ${{ matrix.compiler }}-${{ matrix.std }}-${{ matrix.build_type }}
+      VERBOSE: 1
       CTEST_PARALLEL_LEVEL: 0
-      CMAKE_BUILD_PARALLEL_LEVEL: 4
 
     steps:
     - name: Checkout
       uses: actions/checkout@v4
 
-    - name: CMake configure
-      run: cmake -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON -DCMAKE_BUILD_TYPE=Release -B build
+    - name: Install Nix
+      uses: cachix/install-nix-action@v31
+      with:
+        nix_path: nixpkgs=channel:nixos-unstable
 
-    - name: CMake build
-      run: cmake --build build
-
-    - name: CMake test
-      run: ctest --test-dir build
+    - name: Configure, build and test
+      run: nix-shell --run "cmake --workflow --preset $PRESET"
