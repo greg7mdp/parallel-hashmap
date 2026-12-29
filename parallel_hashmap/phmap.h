@@ -1570,9 +1570,11 @@ public:
 
     template <class K = key_type, class F>
     void lazy_emplace_at(size_t& idx, F&& f) {
+        PrepareInsertGuard guard(this, idx);
         slot_type* slot = slots_ + idx;
         std::forward<F>(f)(constructor(&alloc_ref(), &slot));
         assert(!slot);
+        guard.release();
     }
 
     template <class K = key_type, class F>
@@ -1958,7 +1960,9 @@ private:
             size_t hashval = s.hash(key);
             auto res = s.find_or_prepare_insert(key, hashval);
             if (res.second) {
+                PrepareInsertGuard guard(&s, res.first);
                 PolicyTraits::transfer(&s.alloc_ref(), s.slots_ + res.first, &slot);
+                guard.release();
                 s.set_ctrl(res.first, H2(hashval));
             } else if (do_destroy) {
                 PolicyTraits::destroy(&s.alloc_ref(), &slot);
@@ -1977,7 +1981,9 @@ private:
         std::pair<iterator, bool> operator()(const K& key, Args&&...) && {
             auto res = s.find_or_prepare_insert(key, hashval);
             if (res.second) {
+                PrepareInsertGuard guard(&s, res.first);
                 PolicyTraits::transfer(&s.alloc_ref(), s.slots_ + res.first, &slot);
+                guard.release();
                 s.set_ctrl(res.first, H2(hashval));
             } else if (do_destroy) {
                 PolicyTraits::destroy(&s.alloc_ref(), &slot);
@@ -2278,6 +2284,30 @@ protected:
         return target.offset;
     }
 
+    // prepare_insert() counts the new element in size_ and growth_left() before
+    // the element is constructed. If constructing it throws, this guard undoes
+    // that accounting, so that the table stays consistent. The ctrl byte at `i`
+    // is only set after a successful construction, so it still tells whether
+    // prepare_insert() took the slot from growth_left().
+    class PrepareInsertGuard {
+    public:
+        PrepareInsertGuard(raw_hash_set* s, size_t i) : s_(s), i_(i) {}
+        ~PrepareInsertGuard() {
+            if (s_) {
+                --s_->size_;
+                s_->growth_left() += IsEmpty(s_->ctrl_[i_]);
+            }
+        }
+        void release() { s_ = nullptr; }
+
+        PrepareInsertGuard(const PrepareInsertGuard&) = delete;
+        PrepareInsertGuard& operator=(const PrepareInsertGuard&) = delete;
+
+    private:
+        raw_hash_set* s_;
+        size_t i_;
+    };
+
     // Constructs the value in the space pointed by the iterator. This only works
     // after an unsuccessful find_or_prepare_insert() and before any other
     // modifications happen in the raw_hash_set.
@@ -2288,9 +2318,11 @@ protected:
     // POSTCONDITION: *m.iterator_at(i) == value_type(forward<Args>(args)...).
     template <class... Args>
     void emplace_at(size_t i, Args&&... args) {
+        PrepareInsertGuard guard(this, i);
         PolicyTraits::construct(&alloc_ref(), slots_ + i,
                                 std::forward<Args>(args)...);
-        
+        guard.release();
+
 #ifdef PHMAP_CHECK_CONSTRUCTED_VALUE
         // this check can be costly, so do it only when requested
         assert(PolicyTraits::apply(FindElement{*this}, *iterator_at(i)) ==
@@ -4451,8 +4483,15 @@ struct NodeHashSetPolicy
             typename phmap::allocator_traits<Allocator>::template rebind_alloc<T>;
         ValueAlloc value_alloc(*alloc);
         T* res = phmap::allocator_traits<ValueAlloc>::allocate(value_alloc, 1);
-        phmap::allocator_traits<ValueAlloc>::construct(value_alloc, res,
-                                                       std::forward<Args>(args)...);
+        PHMAP_INTERNAL_TRY {
+            phmap::allocator_traits<ValueAlloc>::construct(value_alloc, res,
+                                                           std::forward<Args>(args)...);
+        }
+        PHMAP_INTERNAL_CATCH_ANY {
+            // don't leak the node when constructing the value throws
+            phmap::allocator_traits<ValueAlloc>::deallocate(value_alloc, res, 1);
+            PHMAP_INTERNAL_RETHROW;
+        }
         return res;
     }
 
@@ -4498,8 +4537,15 @@ public:
         PairAlloc pair_alloc(*alloc);
         value_type* res =
             phmap::allocator_traits<PairAlloc>::allocate(pair_alloc, 1);
-        phmap::allocator_traits<PairAlloc>::construct(pair_alloc, res,
-                                                      std::forward<Args>(args)...);
+        PHMAP_INTERNAL_TRY {
+            phmap::allocator_traits<PairAlloc>::construct(pair_alloc, res,
+                                                          std::forward<Args>(args)...);
+        }
+        PHMAP_INTERNAL_CATCH_ANY {
+            // don't leak the node when constructing the value throws
+            phmap::allocator_traits<PairAlloc>::deallocate(pair_alloc, res, 1);
+            PHMAP_INTERNAL_RETHROW;
+        }
         return res;
     }
 

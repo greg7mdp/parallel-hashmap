@@ -25,9 +25,11 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
 
 #ifdef _MSC_VER
@@ -2033,6 +2035,187 @@ TEST(Sanitizer, PoisoningOnErase) {
   EXPECT_TRUE(__asan_address_is_poisoned(&v));
 }
 #endif  // ADDRESS_SANITIZER
+
+// ---------------------------------------------------------------------------
+// An insertion whose element constructor throws must leave the table as it was:
+// prepare_insert() counts the element in size() and growth_left() before it is
+// constructed, and node containers allocate the node before constructing the
+// value in it.
+// ---------------------------------------------------------------------------
+struct ThrowOnDemand {
+    static bool armed;
+    int v;
+
+    ThrowOnDemand() : ThrowOnDemand(0) {}
+    ThrowOnDemand(int x) : v(x) { maybe_throw(); }
+    ThrowOnDemand(const ThrowOnDemand& o) : v(o.v) { maybe_throw(); }
+    ThrowOnDemand(ThrowOnDemand&& o) noexcept : v(o.v) {}
+    ThrowOnDemand& operator=(const ThrowOnDemand&) = default;
+
+    static void maybe_throw() {
+        if (armed)
+            throw std::runtime_error("ThrowOnDemand");
+    }
+    bool operator==(const ThrowOnDemand& o) const { return v == o.v; }
+};
+bool ThrowOnDemand::armed = false;
+
+struct ThrowOnDemandHash {
+    size_t operator()(const ThrowOnDemand& t) const { return std::hash<int>()(t.v); }
+};
+
+struct ArmThrowOnDemand {
+    ArmThrowOnDemand() { ThrowOnDemand::armed = true; }
+    ~ArmThrowOnDemand() { ThrowOnDemand::armed = false; }
+};
+
+// counts the allocations which are still live, to catch leaked nodes
+struct LiveAllocations {
+    static int64_t count;
+};
+int64_t LiveAllocations::count = 0;
+
+template <class T>
+struct LiveCountingAlloc {
+    using value_type = T;
+
+    LiveCountingAlloc() = default;
+    template <class U>
+    LiveCountingAlloc(const LiveCountingAlloc<U>&) {}
+
+    T* allocate(size_t n) {
+        T* p = std::allocator<T>().allocate(n);
+        ++LiveAllocations::count;
+        return p;
+    }
+    void deallocate(T* p, size_t n) {
+        --LiveAllocations::count;
+        std::allocator<T>().deallocate(p, n);
+    }
+
+    friend bool operator==(const LiveCountingAlloc&, const LiveCountingAlloc&) { return true; }
+    friend bool operator!=(const LiveCountingAlloc&, const LiveCountingAlloc&) { return false; }
+};
+
+template <class Map>
+void ExpectSizeMatchesContents(const Map& m, size_t n) {
+    EXPECT_EQ(m.size(), n);
+    EXPECT_EQ(static_cast<size_t>(std::distance(m.begin(), m.end())), n);
+}
+
+template <class Map>
+void CheckFailedInsertsLeaveMapConsistent() {
+    using value_type = typename Map::value_type;
+    Map m;
+    m.reserve(64); // so that every submap of a parallel map already has storage
+    for (int i = 0; i < 3; ++i)
+        m.try_emplace(i, i);
+    const value_type v(104, ThrowOnDemand(104));
+
+    {
+        ArmThrowOnDemand arm;
+        EXPECT_THROW(m.try_emplace(100, 100), std::runtime_error);
+        EXPECT_THROW(m[101], std::runtime_error);
+        EXPECT_THROW(m.emplace(102, 102), std::runtime_error);
+        EXPECT_THROW(m.insert(v), std::runtime_error);
+    }
+    ExpectSizeMatchesContents(m, 3);
+    for (int k : {100, 101, 102, 104})
+        EXPECT_TRUE(m.find(k) == m.end()) << k;
+
+    // failed inserts must not use up the table's free slots either: without the
+    // fix, each one lowered growth_left() and the table kept growing
+    const size_t capacity = m.capacity();
+    {
+        ArmThrowOnDemand arm;
+        for (int i = 0; i < 1000; ++i)
+            EXPECT_THROW(m.try_emplace(1000 + i, i), std::runtime_error);
+    }
+    ExpectSizeMatchesContents(m, 3);
+    EXPECT_EQ(m.capacity(), capacity);
+
+    // and the table keeps working normally afterwards
+    for (int i = 3; i < 200; ++i)
+        m.try_emplace(i, i);
+    ExpectSizeMatchesContents(m, 200);
+    for (int i = 0; i < 200; ++i)
+        EXPECT_EQ(m.at(i).v, i);
+}
+
+TEST(FailedInsert, FlatHashMap) {
+    CheckFailedInsertsLeaveMapConsistent<phmap::flat_hash_map<int, ThrowOnDemand>>();
+}
+
+TEST(FailedInsert, NodeHashMap) {
+    CheckFailedInsertsLeaveMapConsistent<phmap::node_hash_map<int, ThrowOnDemand>>();
+}
+
+TEST(FailedInsert, ParallelFlatHashMap) {
+    CheckFailedInsertsLeaveMapConsistent<phmap::parallel_flat_hash_map<int, ThrowOnDemand>>();
+}
+
+TEST(FailedInsert, ParallelNodeHashMap) {
+    CheckFailedInsertsLeaveMapConsistent<phmap::parallel_node_hash_map<int, ThrowOnDemand>>();
+}
+
+struct ConstructThrowOnDemand {
+    int k;
+    template <class Ctor>
+    void operator()(const Ctor& ctor) const { ctor(k, k); }
+};
+
+struct DoNothing {
+    template <class T>
+    void operator()(T&) const {}
+};
+
+TEST(FailedInsert, LazyEmplace) {
+    phmap::flat_hash_map<int, ThrowOnDemand> m;
+    m.try_emplace(1, 1);
+    {
+        ArmThrowOnDemand arm;
+        EXPECT_THROW(m.lazy_emplace(2, ConstructThrowOnDemand{2}), std::runtime_error);
+    }
+    ExpectSizeMatchesContents(m, 1);
+    EXPECT_TRUE(m.find(2) == m.end());
+}
+
+TEST(FailedInsert, ParallelLambdaInserts) {
+    phmap::parallel_flat_hash_map_m<int, ThrowOnDemand> m;
+    m.try_emplace(1, 1);
+    {
+        ArmThrowOnDemand arm;
+        EXPECT_THROW(m.lazy_emplace(2, ConstructThrowOnDemand{2}), std::runtime_error);
+        EXPECT_THROW(m.lazy_emplace_l(3, DoNothing{}, ConstructThrowOnDemand{3}), std::runtime_error);
+        EXPECT_THROW(m.try_emplace_l(4, DoNothing{}, 4), std::runtime_error);
+    }
+    ExpectSizeMatchesContents(m, 1);
+    for (int k : {2, 3, 4})
+        EXPECT_TRUE(m.find(k) == m.end()) << k;
+}
+
+TEST(FailedInsert, NodeContainersDoNotLeakTheNode) {
+    using Pair = std::pair<const int, ThrowOnDemand>;
+    {
+        phmap::node_hash_map<int, ThrowOnDemand, phmap::Hash<int>, phmap::EqualTo<int>,
+                             LiveCountingAlloc<Pair>> m;
+        phmap::parallel_node_hash_map<int, ThrowOnDemand, phmap::Hash<int>, phmap::EqualTo<int>,
+                                      LiveCountingAlloc<Pair>> pm;
+        phmap::node_hash_set<ThrowOnDemand, ThrowOnDemandHash, std::equal_to<ThrowOnDemand>,
+                             LiveCountingAlloc<ThrowOnDemand>> s;
+        m.try_emplace(1, 1);
+        pm.try_emplace(1, 1);
+        s.emplace(1);
+
+        ArmThrowOnDemand arm;
+        for (int i = 2; i < 10; ++i) {
+            EXPECT_THROW(m.try_emplace(i, i), std::runtime_error);
+            EXPECT_THROW(pm.try_emplace(i, i), std::runtime_error);
+            EXPECT_THROW(s.emplace(i), std::runtime_error);
+        }
+    }
+    EXPECT_EQ(LiveAllocations::count, 0);
+}
 
 }  // namespace
 }  // namespace priv
