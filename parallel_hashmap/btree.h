@@ -2153,8 +2153,22 @@ namespace priv {
             for (size_type j = count() - 1; j > i; --j)
                 params_type::move(alloc, slot(j - 1), slot(j));
             value_destroy(i, alloc);
+            PHMAP_INTERNAL_TRY {
+                value_init(i, alloc, std::forward<Args>(args)...);
+            }
+            PHMAP_INTERNAL_CATCH_ANY {
+                // slot(i) is raw storage below count(), so the node would destroy
+                // it a second time. Shift the values back down over it and drop the
+                // duplicate at the end, leaving exactly count() values behind.
+                value_init(i, alloc, slot(i + 1));
+                for (size_type j = i + 2; j <= count(); ++j)
+                    params_type::move(alloc, slot(j), slot(j - 1));
+                value_destroy(count(), alloc);
+                PHMAP_INTERNAL_RETHROW;
+            }
+        } else {
+            value_init(i, alloc, std::forward<Args>(args)...);
         }
-        value_init(i, alloc, std::forward<Args>(args)...);
         set_count((field_type)(count() + 1));
 
         if (!leaf() && count() > i + 1) {
@@ -3175,8 +3189,19 @@ namespace priv {
                 rebalance_or_split(&iter);
             }
         }
-        iter.node->emplace_value(iter.position, mutable_allocator(),
-                                 std::forward<Args>(args)...);
+        PHMAP_INTERNAL_TRY {
+            iter.node->emplace_value(iter.position, mutable_allocator(),
+                                     std::forward<Args>(args)...);
+        }
+        PHMAP_INTERNAL_CATCH_ANY {
+            // When the split above biases every value to the right sibling it
+            // leaves `iter.node` empty, counting on the new value to land there.
+            // An empty non-root node breaks iteration, so fold it back into the
+            // tree before letting the exception out.
+            if (iter.node->count() == 0 && iter.node != root())
+                rebalance_after_delete(iter);
+            PHMAP_INTERNAL_RETHROW;
+        }
         ++size_;
         return iter;
     }
