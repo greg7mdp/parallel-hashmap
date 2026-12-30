@@ -2686,6 +2686,71 @@ namespace {
         EXPECT_EQ(DestroyProbe::live, 0);
     }
 
+    // Like ThrowOnCopyValue, but the move constructor can throw as well, so
+    // the rollback in emplace_value() fails too.
+    struct ThrowOnCopyAndMoveValue {
+        static bool throw_on_copy;
+        static int move_budget;
+        DestroyProbe probe;
+        int id;
+        explicit ThrowOnCopyAndMoveValue(int v = 0) : id(v) {}
+        ThrowOnCopyAndMoveValue(const ThrowOnCopyAndMoveValue &o)
+            : probe(o.probe), id(o.id) {
+            if (throw_on_copy) throw std::runtime_error("copy failed");
+        }
+        ThrowOnCopyAndMoveValue(ThrowOnCopyAndMoveValue &&o)
+            : probe(std::move(o.probe)), id(o.id) {
+            if (move_budget == 0) throw std::runtime_error("move failed");
+            if (move_budget > 0) --move_budget;
+        }
+        ThrowOnCopyAndMoveValue &operator=(const ThrowOnCopyAndMoveValue &o) {
+            id = o.id;
+            return *this;
+        }
+        ThrowOnCopyAndMoveValue &operator=(ThrowOnCopyAndMoveValue &&o) noexcept {
+            id = o.id;
+            return *this;
+        }
+    };
+    bool ThrowOnCopyAndMoveValue::throw_on_copy = false;
+    int ThrowOnCopyAndMoveValue::move_budget = -1;
+
+    // If constructing the new element throws and the rollback move throws as
+    // well, the tree must stay valid: no slot destroyed twice, nothing leaked,
+    // and size() must match what iteration sees. The tail of the leaf past
+    // the insert position is lost in that case, which is the basic guarantee.
+    TEST(Btree, FailedInsertWithThrowingRollbackLeavesTreeValid) {
+        DestroyProbe::live = 0;
+        DestroyProbe::double_destroys = 0;
+        {
+            phmap::btree_map<int, ThrowOnCopyAndMoveValue> m;
+            const ThrowOnCopyAndMoveValue value(7);
+            for (int i = 0; i < 10; ++i) m.try_emplace(2 * i, value);
+
+            // The shift move-constructs one value past the end; allow that
+            // move, then let the copy of the new value and the rollback move
+            // both throw.
+            ThrowOnCopyAndMoveValue::throw_on_copy = true;
+            ThrowOnCopyAndMoveValue::move_budget = 1;
+            EXPECT_THROW(m.try_emplace(5, value), std::runtime_error);
+            ThrowOnCopyAndMoveValue::throw_on_copy = false;
+            ThrowOnCopyAndMoveValue::move_budget = -1;
+
+            int seen = 0;
+            for (const auto &kv : m) {
+                EXPECT_EQ(kv.first, 2 * seen);
+                ++seen;
+            }
+            EXPECT_EQ(m.size(), static_cast<size_t>(seen));
+
+            // The tree is still usable.
+            EXPECT_TRUE(m.try_emplace(100, value).second);
+            EXPECT_EQ(m.size(), static_cast<size_t>(seen) + 1);
+        }
+        EXPECT_EQ(DestroyProbe::double_destroys, 0);
+        EXPECT_EQ(DestroyProbe::live, 0);
+    }
+
 }  // namespace
 }  // namespace priv
 }  // namespace phmap

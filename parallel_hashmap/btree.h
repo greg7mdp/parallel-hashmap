@@ -2160,10 +2160,39 @@ namespace priv {
                 // slot(i) is raw storage below count(), so the node would destroy
                 // it a second time. Shift the values back down over it and drop the
                 // duplicate at the end, leaving exactly count() values behind.
-                value_init(i, alloc, slot(i + 1));
-                for (size_type j = i + 2; j <= count(); ++j)
-                    params_type::move(alloc, slot(j), slot(j - 1));
-                value_destroy(count(), alloc);
+                bool filled = false;
+                bool spare_live = true;
+                PHMAP_INTERNAL_TRY {
+                    value_init(i, alloc, slot(i + 1));
+                    filled = true;
+                    for (size_type j = i + 2; j <= count(); ++j)
+                        params_type::move(alloc, slot(j), slot(j - 1));
+                    value_destroy(count(), alloc);
+                    spare_live = false;
+                }
+                PHMAP_INTERNAL_CATCH_ANY {
+                    // The rollback itself threw (a throwing move). There is no
+                    // way to refill slot(i) without the operation that just
+                    // failed, so salvage a valid node instead of leaving raw
+                    // storage below count(): if slot(i) was refilled, every slot
+                    // in [0, count()) is live and only the spare duplicate past
+                    // count() needs dropping. If it was not, destroy the live
+                    // tail and truncate the leaf at i; internal_emplace()
+                    // accounts for the lost values in the tree size. An internal
+                    // node cannot be truncated this way without orphaning its
+                    // children, so that path is left as it was.
+                    if (filled) {
+                        if (spare_live) value_destroy(count(), alloc);
+                    } else if (leaf()) {
+                        for (size_type j = i + 1; j <= count(); ++j)
+                            value_destroy(j, alloc);
+                        phmap::priv::SanitizerPoisonObject(slot(i));
+                        set_count((field_type)i);
+                    }
+                    PHMAP_INTERNAL_RETHROW;
+                }
+                (void)filled;
+                (void)spare_live;
                 PHMAP_INTERNAL_RETHROW;
             }
         } else {
@@ -3189,11 +3218,17 @@ namespace priv {
                 rebalance_or_split(&iter);
             }
         }
+        const int count_before = iter.node->count();
         PHMAP_INTERNAL_TRY {
             iter.node->emplace_value(iter.position, mutable_allocator(),
                                      std::forward<Args>(args)...);
         }
         PHMAP_INTERNAL_CATCH_ANY {
+            // If the rollback in emplace_value() also threw, it truncates the
+            // leaf at the insert position to stay valid; account for the
+            // values that were lost with the tail.
+            if (iter.node->count() < count_before)
+                size_ -= (size_type)(count_before - iter.node->count());
             // When the split above biases every value to the right sibling it
             // leaves `iter.node` empty, counting on the new value to land there.
             // An empty non-root node breaks iteration, so fold it back into the
