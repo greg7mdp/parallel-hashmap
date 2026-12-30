@@ -155,42 +155,25 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
             return truncated();
     }
 
-    // The ctrl bytes and growth_left drive probing, iteration and growth,
-    // so an archive whose metadata no table could have produced (more full
-    // slots than size_, or a growth_left that lets the table fill past its
-    // capacity) would leave a table that loops forever on lookup or
-    // insert. Reject it instead.
-    size_t full = 0, deleted = 0;
-    bool valid = true;
-    for (size_t i = 0; i < capacity_; ++i) {
-        if (IsFull(ctrl_[i]))
-            ++full;
-        else if (IsDeleted(ctrl_[i]))
-            ++deleted;
-        else if (!IsEmpty(ctrl_[i]))
-            valid = false;
-    }
-    if (full != size_)
-        valid = false;
+    // The archive is assumed to come from phmap_dump(): only the header
+    // and growth_left are sanity-checked, the ctrl bytes and slots are
+    // trusted as-is. The growth_left bound is O(1): a larger value would
+    // let inserts fill the table past its capacity and loop forever
+    // instead of growing. size_ <= CapacityToGrowth(capacity_) was
+    // checked above, so the subtraction cannot underflow.
     if (version >= s_version_base &&
-        (size_ + deleted > CapacityToGrowth(capacity_) ||
-         archived_growth_left != CapacityToGrowth(capacity_) - size_ - deleted))
-        valid = false;
-
-    // Rebuild the sentinel and cloned bytes from the archived ctrl bytes
-    // the same way set_ctrl() maintains them, rather than trusting the
-    // archived copies: archives written before reset_ctrl() initialised
-    // the whole ctrl array can carry uninitialised cloned bytes.
-    {
-        const size_t ctrl_size = capacity_ + Group::kWidth + 1;
-        std::unique_ptr<ctrl_t[]> archived_ctrl(new ctrl_t[ctrl_size]);
-        std::memcpy(archived_ctrl.get(), ctrl_, ctrl_size);
-        reset_ctrl(capacity_);
-        for (size_t i = 0; i < capacity_; ++i)
-            set_ctrl(i, archived_ctrl[i]);
-    }
-    if (!valid)
+        archived_growth_left > CapacityToGrowth(capacity_) - size_)
         return truncated();
+
+    // Rebuild the sentinel and cloned bytes instead of trusting the
+    // archived copies: archives written before reset_ctrl() initialised
+    // the whole ctrl array can carry uninitialised cloned bytes. This
+    // touches at most Group::kWidth + 1 bytes and matches what
+    // set_ctrl() maintains.
+    ctrl_[capacity_] = kSentinel;
+    std::memset(ctrl_ + capacity_ + 1, kEmpty, Group::kWidth);
+    std::memcpy(ctrl_ + capacity_ + 1, ctrl_,
+                (std::min)(capacity_, size_t(Group::kWidth)));
 
     if (version >= s_version_base) {
         growth_left() = archived_growth_left;

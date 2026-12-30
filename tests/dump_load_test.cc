@@ -135,7 +135,7 @@ TEST(DumpLoad, MalformedArchiveIsRejected) {
     EXPECT_FALSE(load(8, 7));   // size above max load
 }
 
-TEST(DumpLoad, CorruptCtrlAndGrowthLeftAreRejected) {
+TEST(DumpLoad, CorruptGrowthLeftIsRejected) {
     // capacity 7, size 1: one full slot, the rest empty.
     auto load = [](const std::string& ctrl, size_t growth_left) {
         std::string buf;
@@ -179,16 +179,11 @@ TEST(DumpLoad, CorruptCtrlAndGrowthLeftAreRejected) {
         ctrl[1] = static_cast<char>(kDeleted);
         ctrl[7 + 1 + 1] = ctrl[1];
         EXPECT_TRUE(load(ctrl, CapacityToGrowth(7) - 2));
-        EXPECT_FALSE(load(ctrl, CapacityToGrowth(7) - 1));
+        // one too large for the deleted slot, but within the bound
+        // CapacityToGrowth(7) - size, so it loads (archives are trusted)
+        EXPECT_TRUE(load(ctrl, CapacityToGrowth(7) - 1));
     }
 
-    // every slot full although size is 1: lookup of an absent key would
-    // never find an empty slot and loop forever
-    {
-        std::string ctrl(7 + Group::kWidth + 1, '\x01');
-        ctrl[7] = static_cast<char>(kSentinel);
-        EXPECT_FALSE(load(ctrl, CapacityToGrowth(7) - 1));
-    }
     // a corrupt sentinel or cloned bytes are rebuilt from the ctrl bytes
     // of the slots themselves, so the archive still loads and works
     {
@@ -197,16 +192,10 @@ TEST(DumpLoad, CorruptCtrlAndGrowthLeftAreRejected) {
         ctrl[7 + 1] = static_cast<char>(kEmpty);
         EXPECT_TRUE(load(ctrl, CapacityToGrowth(7) - 1));
     }
-    // a ctrl byte that is neither full, empty nor deleted
-    {
-        std::string ctrl = valid_ctrl();
-        ctrl[1] = static_cast<char>(-3);
-        ctrl[7 + 1 + 1] = ctrl[1];
-        EXPECT_FALSE(load(ctrl, CapacityToGrowth(7) - 1));
-    }
     // growth_left that would let inserts fill the table past its capacity
     EXPECT_FALSE(load(valid_ctrl(), std::numeric_limits<size_t>::max()));
-    EXPECT_FALSE(load(valid_ctrl(), CapacityToGrowth(7)));
+    // one past the bound CapacityToGrowth(7) - size
+    EXPECT_FALSE(load(valid_ctrl(), CapacityToGrowth(7) - 1 + 1));
 }
 
 TEST(DumpLoad, HugeCapacityIsRejected) {
