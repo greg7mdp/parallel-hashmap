@@ -4,11 +4,17 @@ set(PHMAP_IDE_FOLDER phmap)
 # -------------------------------------------------------------
 # phmap_cc_test(NAME awesome_test
 #               SRCS "awesome_test.cc"
-#               DEPS phmap::awesome gmock gtest_main)
+#               DEPS phmap::awesome gmock gtest_main
+#               [DISCOVER])
+#
+# DISCOVER registers each googletest test case as its own ctest
+# test, instead of the whole executable as a single one, so that
+# `ctest -j` can run them in parallel. Use it for executables
+# which take much longer than the others.
 # -------------------------------------------------------------
 function(phmap_cc_test)
   cmake_parse_arguments(PHMAP_CC_TEST
-    ""
+    "DISCOVER"
     "NAME"
     "SRCS;COPTS;CWOPTS;CLOPTS;DEFINES;LINKOPTS;DEPS"
     ${ARGN}
@@ -42,7 +48,17 @@ endif()
   # Add all Abseil targets to a a folder in the IDE for organization.
   set_property(TARGET ${_NAME} PROPERTY FOLDER ${PHMAP_IDE_FOLDER}/test)
 
-  add_test(NAME ${_NAME} COMMAND ${_NAME})
+  if (PHMAP_CC_TEST_DISCOVER)
+    include(GoogleTest)
+    if (CMAKE_VERSION VERSION_LESS 3.18)
+      gtest_discover_tests(${_NAME} TEST_PREFIX "${_NAME}.")
+    else()
+      # list the test cases when ctest runs rather than at build time
+      gtest_discover_tests(${_NAME} TEST_PREFIX "${_NAME}." DISCOVERY_MODE PRE_TEST)
+    endif()
+  else()
+    add_test(NAME ${_NAME} COMMAND ${_NAME})
+  endif()
 endfunction()
 
 # -------------------------------------------------------------

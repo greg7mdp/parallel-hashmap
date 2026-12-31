@@ -169,7 +169,7 @@ if (PHMAP_BUILD_TESTS)
 
     ## --------------- btree -----------------------------------------------
     phmap_cc_test(NAME btree SRCS "tests/btree_test.cc"
-                  DEPS ${PHMAP_GTEST_LIBS})
+                  DEPS ${PHMAP_GTEST_LIBS} DISCOVER)
 
     ## --------------- std::pmr (tests run only when compiled as C++17 or later) ---
     phmap_cc_test(NAME pmr SRCS "tests/pmr_test.cc"
