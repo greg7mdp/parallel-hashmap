@@ -147,24 +147,6 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
     ar.loadBinary(slots_, sizeof(slot_type) * capacity_);
     if (!phmap_archive_ok(ar))
         return truncated();
-    size_t archived_growth_left = 0;
-    if (version >= s_version_base) {
-        // growth_left should be restored after calling initialize_slots() which resets it.
-        ar.loadBinary(&archived_growth_left, sizeof(size_t));
-        if (!phmap_archive_ok(ar))
-            return truncated();
-    }
-
-    // The archive is assumed to come from phmap_dump(): only the header
-    // and growth_left are sanity-checked, the ctrl bytes and slots are
-    // trusted as-is. The growth_left bound is O(1): a larger value would
-    // let inserts fill the table past its capacity and loop forever
-    // instead of growing. size_ <= CapacityToGrowth(capacity_) was
-    // checked above, so the subtraction cannot underflow.
-    if (version >= s_version_base &&
-        archived_growth_left > CapacityToGrowth(capacity_) - size_)
-        return truncated();
-
     // Rebuild the sentinel and cloned bytes instead of trusting the
     // archived copies: archives written before reset_ctrl() initialised
     // the whole ctrl array can carry uninitialised cloned bytes. This
@@ -176,6 +158,19 @@ bool raw_hash_set<Policy, Hash, Eq, Alloc>::phmap_load(InputArchive& ar) {
                 (std::min)(capacity_, size_t(Group::kWidth)));
 
     if (version >= s_version_base) {
+        // growth_left should be restored after calling initialize_slots() which resets it.
+        size_t archived_growth_left = 0;
+        ar.loadBinary(&archived_growth_left, sizeof(size_t));
+        // The archive is assumed to come from phmap_dump(): only the
+        // header and growth_left are sanity-checked, the ctrl bytes and
+        // slots are trusted as-is. The growth_left bound is O(1): a
+        // larger value would let inserts fill the table past its
+        // capacity and loop forever instead of growing.
+        // size_ <= CapacityToGrowth(capacity_) was checked above, so
+        // the subtraction cannot underflow.
+        if (!phmap_archive_ok(ar) ||
+            archived_growth_left > CapacityToGrowth(capacity_) - size_)
+            return truncated();
         growth_left() = archived_growth_left;
     } else {
        drop_deletes_without_resize();
