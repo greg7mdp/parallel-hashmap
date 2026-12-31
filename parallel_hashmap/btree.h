@@ -2160,30 +2160,19 @@ namespace priv {
                 // slot(i) is raw storage below count(), so the node would destroy
                 // it a second time. Shift the values back down over it and drop the
                 // duplicate at the end, leaving exactly count() values behind.
-                bool filled = false;
-                bool spare_live = true;
                 PHMAP_INTERNAL_TRY {
                     value_init(i, alloc, slot(i + 1));
-                    filled = true;
-                    for (size_type j = i + 2; j <= count(); ++j)
-                        params_type::move(alloc, slot(j), slot(j - 1));
-                    value_destroy(count(), alloc);
-                    spare_live = false;
                 }
                 PHMAP_INTERNAL_CATCH_ANY {
-                    // The rollback itself threw (a throwing move). There is no
-                    // way to refill slot(i) without the operation that just
-                    // failed, so salvage a valid node instead of leaving raw
-                    // storage below count(): if slot(i) was refilled, every slot
-                    // in [0, count()) is live and only the spare duplicate past
-                    // count() needs dropping. If it was not, destroy the live
-                    // tail and truncate the leaf at i; internal_emplace()
-                    // accounts for the lost values in the tree size. An internal
-                    // node cannot be truncated this way without orphaning its
-                    // children, so that path is left as it was.
-                    if (filled) {
-                        if (spare_live) value_destroy(count(), alloc);
-                    } else if (leaf()) {
+                    // Move-constructing back into slot(i) threw, so slot(i)
+                    // cannot be refilled. For a leaf, destroy the live tail
+                    // and truncate at i instead of leaving raw storage below
+                    // count(). Plainly: the leaf's existing elements from
+                    // the insert position onward are lost in this case, and
+                    // internal_emplace() drops size() to match. An internal
+                    // node cannot be truncated this way without orphaning
+                    // its children, so that path is left as it was.
+                    if (leaf()) {
                         for (size_type j = i + 1; j <= count(); ++j)
                             value_destroy(j, alloc);
                         phmap::priv::SanitizerPoisonObject(slot(i));
@@ -2191,8 +2180,12 @@ namespace priv {
                     }
                     PHMAP_INTERNAL_RETHROW;
                 }
-                (void)filled;
-                (void)spare_live;
+                // btree assumes the value type's move-assignment does not
+                // throw; a throwing move-assignment in this rollback (or in
+                // the forward shift above) is not covered.
+                for (size_type j = i + 2; j <= count(); ++j)
+                    params_type::move(alloc, slot(j), slot(j - 1));
+                value_destroy(count(), alloc);
                 PHMAP_INTERNAL_RETHROW;
             }
         } else {
