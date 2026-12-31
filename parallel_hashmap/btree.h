@@ -2160,7 +2160,29 @@ namespace priv {
                 // slot(i) is raw storage below count(), so the node would destroy
                 // it a second time. Shift the values back down over it and drop the
                 // duplicate at the end, leaving exactly count() values behind.
-                value_init(i, alloc, slot(i + 1));
+                PHMAP_INTERNAL_TRY {
+                    value_init(i, alloc, slot(i + 1));
+                }
+                PHMAP_INTERNAL_CATCH_ANY {
+                    // Move-constructing back into slot(i) threw, so slot(i)
+                    // cannot be refilled. For a leaf, destroy the live tail
+                    // and truncate at i instead of leaving raw storage below
+                    // count(). Plainly: the leaf's existing elements from
+                    // the insert position onward are lost in this case, and
+                    // internal_emplace() drops size() to match. An internal
+                    // node cannot be truncated this way without orphaning
+                    // its children, so that path is left as it was.
+                    if (leaf()) {
+                        for (size_type j = i + 1; j <= count(); ++j)
+                            value_destroy(j, alloc);
+                        phmap::priv::SanitizerPoisonObject(slot(i));
+                        set_count((field_type)i);
+                    }
+                    PHMAP_INTERNAL_RETHROW;
+                }
+                // btree assumes the value type's move-assignment does not
+                // throw; a throwing move-assignment in this rollback (or in
+                // the forward shift above) is not covered.
                 for (size_type j = i + 2; j <= count(); ++j)
                     params_type::move(alloc, slot(j), slot(j - 1));
                 value_destroy(count(), alloc);
@@ -3189,11 +3211,17 @@ namespace priv {
                 rebalance_or_split(&iter);
             }
         }
+        const int count_before = iter.node->count();
         PHMAP_INTERNAL_TRY {
             iter.node->emplace_value(iter.position, mutable_allocator(),
                                      std::forward<Args>(args)...);
         }
         PHMAP_INTERNAL_CATCH_ANY {
+            // If the rollback in emplace_value() also threw, it truncates the
+            // leaf at the insert position to stay valid; account for the
+            // values that were lost with the tail.
+            if (iter.node->count() < count_before)
+                size_ -= (size_type)(count_before - iter.node->count());
             // When the split above biases every value to the right sibling it
             // leaves `iter.node` empty, counting on the new value to land there.
             // An empty non-root node breaks iteration, so fold it back into the
