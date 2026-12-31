@@ -171,6 +171,20 @@ if (PHMAP_BUILD_TESTS)
     phmap_cc_test(NAME btree SRCS "tests/btree_test.cc"
                   DEPS ${PHMAP_GTEST_LIBS})
 
+    ## --------------- std::pmr (tests run only when compiled as C++17 or later) ---
+    phmap_cc_test(NAME pmr SRCS "tests/pmr_test.cc"
+                  DEPS ${PHMAP_GTEST_LIBS})
+
+    ## --------------- headers, compiled with CMAKE_CXX_STANDARD -------------------
+    ## googletest requires C++17 and propagates it to the tests linking with it, so
+    ## this test does not use it, and checks the headers with the configured standard
+    ## (e.g. C++11).
+    add_executable(test_headers tests/headers_test.cc)
+    if(MSVC)
+        target_compile_options(test_headers PRIVATE /W4 /Zc:__cplusplus)
+    endif()
+    add_test(NAME test_headers COMMAND test_headers)
+
 
 endif()
 

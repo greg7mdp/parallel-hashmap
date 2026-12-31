@@ -2463,6 +2463,229 @@ namespace {
         EXPECT_EQ(bytes, 0);
     }
 
+    // Like std::pmr::polymorphic_allocator: stateful, not assignable, does not
+    // propagate, and select_on_container_copy_construction() returns a
+    // different ("default") allocator.
+    // -------------------------------------------------------------------------
+    int64_t g_default_alloc_bytes = 0;
+
+    template <typename T>
+    struct NonAssignableCountingAlloc : public CountingAllocator<T> {
+        using Base = CountingAllocator<T>;
+        using Base::Base;
+
+        NonAssignableCountingAlloc(const NonAssignableCountingAlloc &) = default;
+        NonAssignableCountingAlloc &operator=(const NonAssignableCountingAlloc &) = delete;
+
+        template <typename U>
+        NonAssignableCountingAlloc(const NonAssignableCountingAlloc<U> &other)
+            : Base(other.bytes_used_) {}
+
+        NonAssignableCountingAlloc select_on_container_copy_construction() const {
+            return NonAssignableCountingAlloc(&g_default_alloc_bytes);
+        }
+
+        template <typename U>
+        struct rebind {
+            using other = NonAssignableCountingAlloc<U>;
+        };
+    };
+
+    template <typename T>
+    void BtreeNonPropagatingAllocatorTest() {
+        using A          = typename T::allocator_type;
+        using value_type = typename T::value_type;
+        Generator<value_type> gen(1000);
+
+        int64_t bytes1 = 0, bytes2 = 0;
+        {
+            A a1(&bytes1), a2(&bytes2);
+
+            T b(a1);
+            for (int i = 0; i < 1000; ++i)
+                b.insert(gen(i));
+            EXPECT_GT(bytes1, 0);
+            EXPECT_EQ(a1, b.get_allocator());
+
+            // copy constructor uses select_on_container_copy_construction()
+            {
+                int64_t d0 = g_default_alloc_bytes;
+                T c(b);
+                EXPECT_GT(g_default_alloc_bytes, d0);
+                EXPECT_EQ(A(&g_default_alloc_bytes), c.get_allocator());
+                EXPECT_TRUE(c == b);
+            }
+
+            // allocator-extended copy
+            {
+                int64_t b1 = bytes1;
+                T c(b, a2);
+                EXPECT_EQ(b1, bytes1);
+                EXPECT_GT(bytes2, 0);
+                EXPECT_EQ(a2, c.get_allocator());
+                EXPECT_TRUE(c == b);
+            }
+            EXPECT_EQ(0, bytes2);
+
+            // allocator-extended move, same allocator: nodes are taken over
+            {
+                T c(b, a1);
+                int64_t b1 = bytes1;
+                T m(std::move(c), a1);
+                EXPECT_EQ(b1, bytes1);
+                EXPECT_EQ(a1, m.get_allocator());
+                EXPECT_TRUE(m == b);
+            }
+
+            // allocator-extended move, other allocator: values are moved one by one
+            {
+                T c(b, a1);
+                T m(std::move(c), a2);
+                EXPECT_GT(bytes2, 0);
+                EXPECT_EQ(a2, m.get_allocator());
+                EXPECT_TRUE(m == b);
+            }
+            EXPECT_EQ(0, bytes2);
+
+            // move assignment, other allocator: the allocator does not propagate
+            {
+                T c(b, a1);
+                T d(a2);
+                d = std::move(c);
+                EXPECT_EQ(a2, d.get_allocator());
+                EXPECT_TRUE(d == b);
+            }
+
+            // copy assignment: the allocator does not propagate
+            {
+                T d(a2);
+                d = b;
+                EXPECT_EQ(a2, d.get_allocator());
+                EXPECT_TRUE(d == b);
+            }
+            EXPECT_EQ(0, bytes2);
+
+            // swap, same allocator
+            {
+                T c(b, a1);
+                T d(a1);
+                d.insert(gen(0));
+                d.swap(c);
+                EXPECT_TRUE(d == b);
+                EXPECT_EQ(1u, c.size());
+            }
+
+            // range and initializer_list constructors taking only an allocator
+            {
+                T r(b.begin(), b.end(), a2);
+                EXPECT_EQ(a2, r.get_allocator());
+                EXPECT_TRUE(r == b);
+                T i({ gen(1), gen(2) }, a2);
+                EXPECT_EQ(a2, i.get_allocator());
+                EXPECT_EQ(2u, i.size());
+            }
+        }
+        EXPECT_EQ(0, bytes1);
+        EXPECT_EQ(0, bytes2);
+        EXPECT_EQ(0, g_default_alloc_bytes);
+    }
+
+    TEST(Btree, NonPropagatingAllocator) {
+        using K = int64_t;
+        using V = std::pair<const K, K>;
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_set<K, std::less<K>, NonAssignableCountingAlloc<K>>>();
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_multiset<K, std::less<K>, NonAssignableCountingAlloc<K>>>();
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_map<K, K, std::less<K>, NonAssignableCountingAlloc<V>>>();
+        BtreeNonPropagatingAllocatorTest<
+            phmap::btree_multimap<K, K, std::less<K>, NonAssignableCountingAlloc<V>>>();
+    }
+
+    // Reports a value whose destructor runs twice. A plain live count would not,
+    // because the extra destruction is balanced out by the value emplace_value()
+    // shifts past count().
+    struct DestroyProbe {
+        static const unsigned kAlive = 0x5afe5afeu;
+        static int live;
+        static int double_destroys;
+        unsigned magic;
+        DestroyProbe() : magic(kAlive) { ++live; }
+        DestroyProbe(const DestroyProbe &) : magic(kAlive) { ++live; }
+        DestroyProbe(DestroyProbe &&) noexcept : magic(kAlive) { ++live; }
+        DestroyProbe &operator=(const DestroyProbe &) { return *this; }
+        DestroyProbe &operator=(DestroyProbe &&) noexcept { return *this; }
+        ~DestroyProbe() {
+            if (magic != kAlive) {
+                ++double_destroys;
+                return;
+            }
+            magic = 0;
+            --live;
+        }
+    };
+    int DestroyProbe::live = 0;
+    int DestroyProbe::double_destroys = 0;
+
+    // The probe is a member so that it is destroyed while the exception thrown by
+    // the copy constructor unwinds, which is what leaves the slot marked dead.
+    struct ThrowOnCopyValue {
+        static bool throw_on_copy;
+        DestroyProbe probe;
+        int id;
+        explicit ThrowOnCopyValue(int v = 0) : id(v) {}
+        ThrowOnCopyValue(const ThrowOnCopyValue &o) : probe(o.probe), id(o.id) {
+            if (throw_on_copy) throw std::runtime_error("copy failed");
+        }
+        ThrowOnCopyValue(ThrowOnCopyValue &&o) noexcept
+            : probe(std::move(o.probe)), id(o.id) {}
+        ThrowOnCopyValue &operator=(const ThrowOnCopyValue &o) {
+            probe = o.probe;
+            id = o.id;
+            return *this;
+        }
+        ThrowOnCopyValue &operator=(ThrowOnCopyValue &&o) noexcept {
+            probe = std::move(o.probe);
+            id = o.id;
+            return *this;
+        }
+    };
+    bool ThrowOnCopyValue::throw_on_copy = false;
+
+    // An insert whose element constructor throws must leave the tree holding
+    // exactly the values it held before, each of them destroyed exactly once.
+    TEST(Btree, FailedInsertLeavesTreeUnchanged) {
+        DestroyProbe::live = 0;
+        DestroyProbe::double_destroys = 0;
+        {
+            phmap::btree_map<int, ThrowOnCopyValue> m;
+            const ThrowOnCopyValue value(7);
+            for (int i = 0; i < 200; ++i) m.try_emplace(2 * i, value);
+
+            // odd keys land inside a leaf, and some of them split it first
+            for (int key = -1; key < 400; key += 2) {
+                ThrowOnCopyValue::throw_on_copy = true;
+                EXPECT_THROW(m.try_emplace(key, value), std::runtime_error);
+                ThrowOnCopyValue::throw_on_copy = false;
+
+                ASSERT_EQ(m.size(), size_t{200});
+                int seen = 0;
+                for (const auto &kv : m) {
+                    ASSERT_EQ(kv.first, 2 * seen);
+                    ASSERT_EQ(kv.second.id, 7);
+                    ++seen;
+                }
+                ASSERT_EQ(seen, 200);
+            }
+
+            EXPECT_TRUE(m.try_emplace(1, value).second);
+            EXPECT_EQ(m.size(), size_t{201});
+        }
+        EXPECT_EQ(DestroyProbe::double_destroys, 0);
+        EXPECT_EQ(DestroyProbe::live, 0);
+    }
+
 }  // namespace
 }  // namespace priv
 }  // namespace phmap
