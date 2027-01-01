@@ -1144,6 +1144,12 @@ namespace priv {
             return (size_type)InternalLayout().AllocSize();
         }
 
+        // Exact byte offsets exposed as enum constants for debug visualizers (Natvis/GDB/LLDB).
+        enum : size_type {
+            kSlotsOffset    = (size_type)InternalLayout().template Offset<2>(),
+            kChildrenOffset = (size_type)InternalLayout().template Offset<3>(),
+        };
+
         // N is the index of the type in the Layout definition.
         // ElementType<N> is the Nth type in the Layout definition.
         template <size_type N>

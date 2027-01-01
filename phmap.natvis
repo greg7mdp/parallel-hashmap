@@ -310,8 +310,6 @@
         <Variable Name="cur" InitialValue="(char*)0" />
         <Variable Name="parent" InitialValue="(char*)0" />
         <Variable Name="slots_off" InitialValue="(size_t)0" />
-        <Variable Name="slot_sz" InitialValue="(size_t)0" />
-        <Variable Name="k_node_values" InitialValue="(size_t)0" />
         <Variable Name="children_off" InitialValue="(size_t)0" />
         <Variable Name="pos" InitialValue="0" />
         <Variable Name="cnt" InitialValue="0" />
@@ -319,13 +317,8 @@
         <Variable Name="emitted" InitialValue="(size_t)0" />
         <Size>is_valid() ? tree_.size_ : 0</Size>
         <If Condition="is_valid() &amp;&amp; tree_.size_ &gt; 0">
-          <Exec>slot_sz = sizeof($T1)</Exec>
-          <Exec>slots_off = (sizeof(void*) == 8 &amp;&amp; (slot_sz % 8 == 0)) ? 16 : (sizeof(void*) + 4)</Exec>
-          <Exec>k_node_values = (256 - slots_off) / slot_sz</Exec>
-          <If Condition="k_node_values &lt; 3">
-            <Exec>k_node_values = 3</Exec>
-          </If>
-          <Exec>children_off = ((slots_off + k_node_values * slot_sz) + sizeof(void*) - 1) &amp; ~(sizeof(void*) - 1)</Exec>
+          <Exec>slots_off = (size_t)tree_.rightmost_-&gt;kSlotsOffset</Exec>
+          <Exec>children_off = (size_t)tree_.rightmost_-&gt;kChildrenOffset</Exec>
           <!-- Walk up from rightmost_ until parent is a leaf (root's parent == leftmost) -->
           <Exec>cur = (char*)tree_.rightmost_</Exec>
           <Exec>parent = *(char**)cur</Exec>
@@ -390,8 +383,6 @@
         <Variable Name="cur" InitialValue="(char*)0" />
         <Variable Name="parent" InitialValue="(char*)0" />
         <Variable Name="slots_off" InitialValue="(size_t)0" />
-        <Variable Name="slot_sz" InitialValue="(size_t)0" />
-        <Variable Name="k_node_values" InitialValue="(size_t)0" />
         <Variable Name="children_off" InitialValue="(size_t)0" />
         <Variable Name="pos" InitialValue="0" />
         <Variable Name="cnt" InitialValue="0" />
@@ -399,13 +390,8 @@
         <Variable Name="emitted" InitialValue="(size_t)0" />
         <Size>is_valid() ? tree_.size_ : 0</Size>
         <If Condition="is_valid() &amp;&amp; tree_.size_ &gt; 0">
-          <Exec>slot_sz = sizeof(phmap::priv::map_slot_type&lt;$T1,$T2&gt;)</Exec>
-          <Exec>slots_off = (sizeof(void*) == 8 &amp;&amp; (slot_sz % 8 == 0) &amp;&amp; ((sizeof($T1) % 8 == 0) || (sizeof($T2) % 8 == 0))) ? 16 : (sizeof(void*) + 4)</Exec>
-          <Exec>k_node_values = (256 - slots_off) / slot_sz</Exec>
-          <If Condition="k_node_values &lt; 3">
-            <Exec>k_node_values = 3</Exec>
-          </If>
-          <Exec>children_off = ((slots_off + k_node_values * slot_sz) + sizeof(void*) - 1) &amp; ~(sizeof(void*) - 1)</Exec>
+          <Exec>slots_off = (size_t)tree_.rightmost_-&gt;kSlotsOffset</Exec>
+          <Exec>children_off = (size_t)tree_.rightmost_-&gt;kChildrenOffset</Exec>
           <!-- Walk up from rightmost_ until parent is a leaf (root's parent == leftmost) -->
           <Exec>cur = (char*)tree_.rightmost_</Exec>
           <Exec>parent = *(char**)cur</Exec>
@@ -515,7 +501,7 @@
   <Type Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::set_params&lt;*,*,*,*,*&gt;&gt;,*,*&gt;" Priority="MediumHigh">
     <AlternativeType Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::set_params&lt;*,*,*,*,*&gt;&gt; const,*,*&gt;" />
     <AlternativeType Name="phmap::priv::btree_iterator&lt;const phmap::priv::btree_node&lt;phmap::priv::set_params&lt;*,*,*,*,*&gt;&gt;,*,*&gt;" />
-    <Intrinsic Name="slots_off" Expression="(sizeof(void*) == 8 &amp;&amp; (sizeof($T1) % 8 == 0)) ? 16 : (sizeof(void*) + 4)" />
+    <Intrinsic Name="slots_off" Expression="(size_t)node-&gt;kSlotsOffset" />
     <DisplayString Condition="node == 0 &amp;&amp; position == -1">end() / unset</DisplayString>
     <DisplayString Condition="node == 0 || (((size_t)node &amp; (sizeof(void*) - 1)) != 0)">&lt;uninitialized&gt;</DisplayString>
     <DisplayString Condition="position &lt; 0 || position &gt;= ((unsigned char*)((char*)node + sizeof(void*)))[2]">end()</DisplayString>
@@ -528,7 +514,7 @@
   <Type Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::map_params&lt;*,*,*,*,*,*&gt;&gt;,*,*&gt;" Priority="MediumHigh">
     <AlternativeType Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::map_params&lt;*,*,*,*,*,*&gt;&gt; const,*,*&gt;" />
     <AlternativeType Name="phmap::priv::btree_iterator&lt;const phmap::priv::btree_node&lt;phmap::priv::map_params&lt;*,*,*,*,*,*&gt;&gt;,*,*&gt;" />
-    <Intrinsic Name="slots_off" Expression="(sizeof(void*) == 8 &amp;&amp; (sizeof(phmap::priv::map_slot_type&lt;$T1,$T2&gt;) % 8 == 0) &amp;&amp; ((sizeof($T1) % 8 == 0) || (sizeof($T2) % 8 == 0))) ? 16 : (sizeof(void*) + 4)" />
+    <Intrinsic Name="slots_off" Expression="(size_t)node-&gt;kSlotsOffset" />
     <DisplayString Condition="node == 0 &amp;&amp; position == -1">end() / unset</DisplayString>
     <DisplayString Condition="node == 0 || (((size_t)node &amp; (sizeof(void*) - 1)) != 0)">&lt;uninitialized&gt;</DisplayString>
     <DisplayString Condition="position &lt; 0 || position &gt;= ((unsigned char*)((char*)node + sizeof(void*)))[2]">end()</DisplayString>
