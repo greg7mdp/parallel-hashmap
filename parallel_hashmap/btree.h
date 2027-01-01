@@ -1759,6 +1759,14 @@ namespace priv {
             return internal_end(internal_lower_bound(key));
         }
 
+        // Returns the lower_bound of `key`, and whether the element there
+        // has a key equal to `key`.
+        template <typename K>
+        std::pair<iterator, bool> lower_bound_equal(const K &key) {
+            const iterator lower = lower_bound(key);
+            return {lower, lower != end() && !compare_keys(key, lower.key())};
+        }
+
         // Finds the first element whose key is greater than key.
         template <typename K>
         iterator upper_bound(const K &key) {
@@ -3901,8 +3909,10 @@ namespace priv {
         // Node extraction routines.
         template <typename K = key_type>
         node_type extract(const key_arg<K> &key) {
-            auto it = this->find(key);
-            return it == this->end() ? node_type() : extract(it);
+            // Several elements may match, and `find` can return any of them.
+            // Like `std::multimap`, extract the first one.
+            const auto lower_and_equal = this->tree_.lower_bound_equal(key);
+            return lower_and_equal.second ? extract(lower_and_equal.first) : node_type();
         }
         using super_type::extract;
 
