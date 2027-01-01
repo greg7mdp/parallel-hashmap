@@ -2059,6 +2059,33 @@ namespace {
         EXPECT_EQ(it, other.begin());
     }
 
+    TEST(Btree, MultiExtractKeyReturnsFirst) {
+        phmap::btree_multimap<std::string, int> m;
+        for (int i = 0; i < 100; ++i) {
+            m.emplace("a", -1);
+            m.emplace("b", i);
+            m.emplace("c", -1);
+        }
+        for (int i = 0; i < 100; ++i) {
+            auto nh = m.extract("b");
+            ASSERT_FALSE(nh.empty());
+            EXPECT_EQ(nh.key(), "b");
+            EXPECT_EQ(nh.mapped(), i);
+        }
+        EXPECT_TRUE(m.extract("b").empty());
+        EXPECT_TRUE(m.extract("d").empty());
+        EXPECT_EQ(m.size(), 200u);
+
+        phmap::btree_multiset<InsertMultiHintData, InsertMultiHintDataKeyCompare> s;
+        for (int i = 0; i < 100; ++i) {
+            s.insert(InsertMultiHintData{1, i});
+        }
+        for (int i = 0; i < 100; ++i) {
+            EXPECT_EQ(s.extract(InsertMultiHintData{1, 0}).value(), (InsertMultiHintData{1, i}));
+        }
+        EXPECT_TRUE(s.empty());
+    }
+
     struct IntCompareToCmp {
         phmap::weak_ordering operator()(int a, int b) const {
             if (a < b) return phmap::weak_ordering::less;
