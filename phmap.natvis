@@ -33,6 +33,7 @@
   <!-- Flat hash containers: flat_hash_set, flat_hash_map                  -->
   <!-- =================================================================== -->
   <Type Name="phmap::flat_hash_set&lt;*,*,*,*&gt;">
+    <AlternativeType Name="phmap::flat_hash_map&lt;*,*,*,*,*&gt;" />
     <Intrinsic Name="is_valid" Expression="(capacity_ == 0 &amp;&amp; size_ == 0) || (capacity_ &gt; 0 &amp;&amp; ((capacity_ + 1) &amp; capacity_) == 0 &amp;&amp; size_ &lt;= capacity_ &amp;&amp; ctrl_ != 0 &amp;&amp; slots_ != 0)" />
     <DisplayString Condition="!is_valid()">&lt;uninitialized&gt;</DisplayString>
     <DisplayString>{{ size={size_} }}</DisplayString>
@@ -49,33 +50,6 @@
             <Break Condition="remaining == 0" />
             <If Condition="*ctrl &gt;= 0">
               <Item>*slot</Item>
-            </If>
-            <Exec>++slot</Exec>
-            <Exec>++ctrl</Exec>
-            <Exec>--remaining</Exec>
-          </Loop>
-        </If>
-      </CustomListItems>
-    </Expand>
-  </Type>
-
-  <Type Name="phmap::flat_hash_map&lt;*,*,*,*,*&gt;">
-    <Intrinsic Name="is_valid" Expression="(capacity_ == 0 &amp;&amp; size_ == 0) || (capacity_ &gt; 0 &amp;&amp; ((capacity_ + 1) &amp; capacity_) == 0 &amp;&amp; size_ &lt;= capacity_ &amp;&amp; ctrl_ != 0 &amp;&amp; slots_ != 0)" />
-    <DisplayString Condition="!is_valid()">&lt;uninitialized&gt;</DisplayString>
-    <DisplayString>{{ size={size_} }}</DisplayString>
-    <Expand>
-      <Item Name="[capacity]" Condition="is_valid()" ExcludeView="simple">capacity_</Item>
-      <CustomListItems MaxItemsPerView="5000" ExcludeView="Test">
-        <Variable Name="ctrl" InitialValue="ctrl_" />
-        <Variable Name="slot" InitialValue="slots_" />
-        <Variable Name="remaining" InitialValue="(size_t)0" />
-        <Size>is_valid() ? size_ : 0</Size>
-        <If Condition="is_valid() &amp;&amp; size_ &gt; 0">
-          <Exec>remaining = capacity_</Exec>
-          <Loop>
-            <Break Condition="remaining == 0" />
-            <If Condition="*ctrl &gt;= 0">
-              <Item>slot-&gt;value</Item>
             </If>
             <Exec>++slot</Exec>
             <Exec>++ctrl</Exec>
@@ -118,30 +92,37 @@
   </Type>
 
   <!-- =================================================================== -->
-  <!-- Parallel flat hash set: parallel_flat_hash_set<T,H,E,A,N,Mtx>       -->
+  <!-- Parallel flat hash containers: parallel_flat_hash_{set,map}         -->
   <!-- =================================================================== -->
   <Type Name="phmap::parallel_flat_hash_set&lt;*,*,*,*,*,*&gt;">
-    <Intrinsic Name="s0_valid" Expression="(sets_._Elems[0].set_.capacity_ == 0 &amp;&amp; sets_._Elems[0].set_.size_ == 0) || (sets_._Elems[0].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[0].set_.capacity_ + 1) &amp; sets_._Elems[0].set_.capacity_) == 0 &amp;&amp; sets_._Elems[0].set_.size_ &lt;= sets_._Elems[0].set_.capacity_ &amp;&amp; sets_._Elems[0].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[0].set_.slots_ != 0)" />
-    <DisplayString Condition="!s0_valid()">&lt;uninitialized&gt;</DisplayString>
-    <DisplayString Condition="num_tables == 1">{{ size={sets_._Elems[0].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 2">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 4">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 8">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 16">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 32">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_ + sets_._Elems[16].set_.size_ + sets_._Elems[17].set_.size_ + sets_._Elems[18].set_.size_ + sets_._Elems[19].set_.size_ + sets_._Elems[20].set_.size_ + sets_._Elems[21].set_.size_ + sets_._Elems[22].set_.size_ + sets_._Elems[23].set_.size_ + sets_._Elems[24].set_.size_ + sets_._Elems[25].set_.size_ + sets_._Elems[26].set_.size_ + sets_._Elems[27].set_.size_ + sets_._Elems[28].set_.size_ + sets_._Elems[29].set_.size_ + sets_._Elems[30].set_.size_ + sets_._Elems[31].set_.size_} }}</DisplayString>
+    <AlternativeType Name="phmap::parallel_flat_hash_map&lt;*,*,*,*,*,*,*&gt;" />
+    <Intrinsic Name="sub_valid" Expression="(sets_._Elems[i].set_.capacity_ == 0 &amp;&amp; sets_._Elems[i].set_.size_ == 0) || (sets_._Elems[i].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[i].set_.capacity_ + 1) &amp; sets_._Elems[i].set_.capacity_) == 0 &amp;&amp; sets_._Elems[i].set_.size_ &lt;= sets_._Elems[i].set_.capacity_ &amp;&amp; sets_._Elems[i].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[i].set_.slots_ != 0)">
+      <Parameter Name="i" Type="size_t" />
+    </Intrinsic>
+    <Intrinsic Name="s" Expression="sets_._Elems[i].set_.size_"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s2" Expression="s(i) + s(i + 1)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s4" Expression="s2(i) + s2(i + 2)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s8" Expression="s4(i) + s4(i + 4)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s16" Expression="s8(i) + s8(i + 8)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <DisplayString Condition="!sub_valid(0)">&lt;uninitialized&gt;</DisplayString>
+    <DisplayString Condition="num_tables == 1">{{ size={s(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 2">{{ size={s2(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 4">{{ size={s4(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 8">{{ size={s8(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 16">{{ size={s16(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 32">{{ size={s16(0) + s16(16)} }}</DisplayString>
     <DisplayString>{{ submaps={num_tables} }}</DisplayString>
     <Expand>
-      <Item Name="[submaps]" Condition="s0_valid()" ExcludeView="simple">num_tables</Item>
+      <Item Name="[submaps]" Condition="sub_valid(0)" ExcludeView="simple">num_tables</Item>
       <CustomListItems MaxItemsPerView="5000" ExcludeView="Test">
         <Variable Name="idx" InitialValue="(size_t)0" />
-        <Variable Name="maxidx" InitialValue="(size_t)num_tables" />
         <Variable Name="ctrl" InitialValue="sets_._Elems[0].set_.ctrl_" />
         <Variable Name="slot" InitialValue="sets_._Elems[0].set_.slots_" />
         <Variable Name="remaining" InitialValue="(size_t)0" />
-        <If Condition="s0_valid()">
+        <If Condition="sub_valid(0)">
           <Loop>
-            <Break Condition="idx == maxidx" />
-            <If Condition="sets_._Elems[idx].set_.size_ &gt; 0 &amp;&amp; sets_._Elems[idx].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[idx].set_.capacity_ + 1) &amp; sets_._Elems[idx].set_.capacity_) == 0 &amp;&amp; sets_._Elems[idx].set_.size_ &lt;= sets_._Elems[idx].set_.capacity_ &amp;&amp; sets_._Elems[idx].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[idx].set_.slots_ != 0">
+            <Break Condition="idx == num_tables" />
+            <If Condition="sub_valid(idx) &amp;&amp; sets_._Elems[idx].set_.size_ &gt; 0">
               <Exec>ctrl = sets_._Elems[idx].set_.ctrl_</Exec>
               <Exec>slot = sets_._Elems[idx].set_.slots_</Exec>
               <Exec>remaining = sets_._Elems[idx].set_.capacity_</Exec>
@@ -163,120 +144,37 @@
   </Type>
 
   <!-- =================================================================== -->
-  <!-- Parallel node hash set: parallel_node_hash_set<T,H,E,A,N,Mtx>       -->
+  <!-- Parallel node hash containers: parallel_node_hash_{set,map}         -->
   <!-- =================================================================== -->
   <Type Name="phmap::parallel_node_hash_set&lt;*,*,*,*,*,*&gt;">
-    <Intrinsic Name="s0_valid" Expression="(sets_._Elems[0].set_.capacity_ == 0 &amp;&amp; sets_._Elems[0].set_.size_ == 0) || (sets_._Elems[0].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[0].set_.capacity_ + 1) &amp; sets_._Elems[0].set_.capacity_) == 0 &amp;&amp; sets_._Elems[0].set_.size_ &lt;= sets_._Elems[0].set_.capacity_ &amp;&amp; sets_._Elems[0].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[0].set_.slots_ != 0)" />
-    <DisplayString Condition="!s0_valid()">&lt;uninitialized&gt;</DisplayString>
-    <DisplayString Condition="num_tables == 1">{{ size={sets_._Elems[0].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 2">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 4">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 8">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 16">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 32">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_ + sets_._Elems[16].set_.size_ + sets_._Elems[17].set_.size_ + sets_._Elems[18].set_.size_ + sets_._Elems[19].set_.size_ + sets_._Elems[20].set_.size_ + sets_._Elems[21].set_.size_ + sets_._Elems[22].set_.size_ + sets_._Elems[23].set_.size_ + sets_._Elems[24].set_.size_ + sets_._Elems[25].set_.size_ + sets_._Elems[26].set_.size_ + sets_._Elems[27].set_.size_ + sets_._Elems[28].set_.size_ + sets_._Elems[29].set_.size_ + sets_._Elems[30].set_.size_ + sets_._Elems[31].set_.size_} }}</DisplayString>
+    <AlternativeType Name="phmap::parallel_node_hash_map&lt;*,*,*,*,*,*,*&gt;" />
+    <Intrinsic Name="sub_valid" Expression="(sets_._Elems[i].set_.capacity_ == 0 &amp;&amp; sets_._Elems[i].set_.size_ == 0) || (sets_._Elems[i].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[i].set_.capacity_ + 1) &amp; sets_._Elems[i].set_.capacity_) == 0 &amp;&amp; sets_._Elems[i].set_.size_ &lt;= sets_._Elems[i].set_.capacity_ &amp;&amp; sets_._Elems[i].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[i].set_.slots_ != 0)">
+      <Parameter Name="i" Type="size_t" />
+    </Intrinsic>
+    <Intrinsic Name="s" Expression="sets_._Elems[i].set_.size_"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s2" Expression="s(i) + s(i + 1)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s4" Expression="s2(i) + s2(i + 2)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s8" Expression="s4(i) + s4(i + 4)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <Intrinsic Name="s16" Expression="s8(i) + s8(i + 8)"><Parameter Name="i" Type="size_t" /></Intrinsic>
+    <DisplayString Condition="!sub_valid(0)">&lt;uninitialized&gt;</DisplayString>
+    <DisplayString Condition="num_tables == 1">{{ size={s(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 2">{{ size={s2(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 4">{{ size={s4(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 8">{{ size={s8(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 16">{{ size={s16(0)} }}</DisplayString>
+    <DisplayString Condition="num_tables == 32">{{ size={s16(0) + s16(16)} }}</DisplayString>
     <DisplayString>{{ submaps={num_tables} }}</DisplayString>
     <Expand>
-      <Item Name="[submaps]" Condition="s0_valid()" ExcludeView="simple">num_tables</Item>
+      <Item Name="[submaps]" Condition="sub_valid(0)" ExcludeView="simple">num_tables</Item>
       <CustomListItems MaxItemsPerView="5000" ExcludeView="Test">
         <Variable Name="idx" InitialValue="(size_t)0" />
-        <Variable Name="maxidx" InitialValue="(size_t)num_tables" />
         <Variable Name="ctrl" InitialValue="sets_._Elems[0].set_.ctrl_" />
         <Variable Name="slot" InitialValue="sets_._Elems[0].set_.slots_" />
         <Variable Name="remaining" InitialValue="(size_t)0" />
-        <If Condition="s0_valid()">
+        <If Condition="sub_valid(0)">
           <Loop>
-            <Break Condition="idx == maxidx" />
-            <If Condition="sets_._Elems[idx].set_.size_ &gt; 0 &amp;&amp; sets_._Elems[idx].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[idx].set_.capacity_ + 1) &amp; sets_._Elems[idx].set_.capacity_) == 0 &amp;&amp; sets_._Elems[idx].set_.size_ &lt;= sets_._Elems[idx].set_.capacity_ &amp;&amp; sets_._Elems[idx].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[idx].set_.slots_ != 0">
-              <Exec>ctrl = sets_._Elems[idx].set_.ctrl_</Exec>
-              <Exec>slot = sets_._Elems[idx].set_.slots_</Exec>
-              <Exec>remaining = sets_._Elems[idx].set_.capacity_</Exec>
-              <Loop>
-                <Break Condition="remaining == 0" />
-                <If Condition="*ctrl &gt;= 0 &amp;&amp; *slot != 0">
-                  <Item>**slot</Item>
-                </If>
-                <Exec>++slot</Exec>
-                <Exec>++ctrl</Exec>
-                <Exec>--remaining</Exec>
-              </Loop>
-            </If>
-            <Exec>++idx</Exec>
-          </Loop>
-        </If>
-      </CustomListItems>
-    </Expand>
-  </Type>
-
-  <!-- =================================================================== -->
-  <!-- Parallel flat hash map: parallel_flat_hash_map<K,V,H,E,A,N,Mtx>     -->
-  <!-- =================================================================== -->
-  <Type Name="phmap::parallel_flat_hash_map&lt;*,*,*,*,*,*,*&gt;">
-    <Intrinsic Name="s0_valid" Expression="(sets_._Elems[0].set_.capacity_ == 0 &amp;&amp; sets_._Elems[0].set_.size_ == 0) || (sets_._Elems[0].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[0].set_.capacity_ + 1) &amp; sets_._Elems[0].set_.capacity_) == 0 &amp;&amp; sets_._Elems[0].set_.size_ &lt;= sets_._Elems[0].set_.capacity_ &amp;&amp; sets_._Elems[0].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[0].set_.slots_ != 0)" />
-    <DisplayString Condition="!s0_valid()">&lt;uninitialized&gt;</DisplayString>
-    <DisplayString Condition="num_tables == 1">{{ size={sets_._Elems[0].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 2">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 4">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 8">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 16">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 32">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_ + sets_._Elems[16].set_.size_ + sets_._Elems[17].set_.size_ + sets_._Elems[18].set_.size_ + sets_._Elems[19].set_.size_ + sets_._Elems[20].set_.size_ + sets_._Elems[21].set_.size_ + sets_._Elems[22].set_.size_ + sets_._Elems[23].set_.size_ + sets_._Elems[24].set_.size_ + sets_._Elems[25].set_.size_ + sets_._Elems[26].set_.size_ + sets_._Elems[27].set_.size_ + sets_._Elems[28].set_.size_ + sets_._Elems[29].set_.size_ + sets_._Elems[30].set_.size_ + sets_._Elems[31].set_.size_} }}</DisplayString>
-    <DisplayString>{{ submaps={num_tables} }}</DisplayString>
-    <Expand>
-      <Item Name="[submaps]" Condition="s0_valid()" ExcludeView="simple">num_tables</Item>
-      <CustomListItems MaxItemsPerView="5000" ExcludeView="Test">
-        <Variable Name="idx" InitialValue="(size_t)0" />
-        <Variable Name="maxidx" InitialValue="(size_t)num_tables" />
-        <Variable Name="ctrl" InitialValue="sets_._Elems[0].set_.ctrl_" />
-        <Variable Name="slot" InitialValue="sets_._Elems[0].set_.slots_" />
-        <Variable Name="remaining" InitialValue="(size_t)0" />
-        <If Condition="s0_valid()">
-          <Loop>
-            <Break Condition="idx == maxidx" />
-            <If Condition="sets_._Elems[idx].set_.size_ &gt; 0 &amp;&amp; sets_._Elems[idx].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[idx].set_.capacity_ + 1) &amp; sets_._Elems[idx].set_.capacity_) == 0 &amp;&amp; sets_._Elems[idx].set_.size_ &lt;= sets_._Elems[idx].set_.capacity_ &amp;&amp; sets_._Elems[idx].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[idx].set_.slots_ != 0">
-              <Exec>ctrl = sets_._Elems[idx].set_.ctrl_</Exec>
-              <Exec>slot = sets_._Elems[idx].set_.slots_</Exec>
-              <Exec>remaining = sets_._Elems[idx].set_.capacity_</Exec>
-              <Loop>
-                <Break Condition="remaining == 0" />
-                <If Condition="*ctrl &gt;= 0">
-                  <Item>slot-&gt;value</Item>
-                </If>
-                <Exec>++slot</Exec>
-                <Exec>++ctrl</Exec>
-                <Exec>--remaining</Exec>
-              </Loop>
-            </If>
-            <Exec>++idx</Exec>
-          </Loop>
-        </If>
-      </CustomListItems>
-    </Expand>
-  </Type>
-
-  <!-- =================================================================== -->
-  <!-- Parallel node hash map: parallel_node_hash_map<K,V,H,E,A,N,Mtx>     -->
-  <!-- =================================================================== -->
-  <Type Name="phmap::parallel_node_hash_map&lt;*,*,*,*,*,*,*&gt;">
-    <Intrinsic Name="s0_valid" Expression="(sets_._Elems[0].set_.capacity_ == 0 &amp;&amp; sets_._Elems[0].set_.size_ == 0) || (sets_._Elems[0].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[0].set_.capacity_ + 1) &amp; sets_._Elems[0].set_.capacity_) == 0 &amp;&amp; sets_._Elems[0].set_.size_ &lt;= sets_._Elems[0].set_.capacity_ &amp;&amp; sets_._Elems[0].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[0].set_.slots_ != 0)" />
-    <DisplayString Condition="!s0_valid()">&lt;uninitialized&gt;</DisplayString>
-    <DisplayString Condition="num_tables == 1">{{ size={sets_._Elems[0].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 2">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 4">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 8">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 16">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_} }}</DisplayString>
-    <DisplayString Condition="num_tables == 32">{{ size={sets_._Elems[0].set_.size_ + sets_._Elems[1].set_.size_ + sets_._Elems[2].set_.size_ + sets_._Elems[3].set_.size_ + sets_._Elems[4].set_.size_ + sets_._Elems[5].set_.size_ + sets_._Elems[6].set_.size_ + sets_._Elems[7].set_.size_ + sets_._Elems[8].set_.size_ + sets_._Elems[9].set_.size_ + sets_._Elems[10].set_.size_ + sets_._Elems[11].set_.size_ + sets_._Elems[12].set_.size_ + sets_._Elems[13].set_.size_ + sets_._Elems[14].set_.size_ + sets_._Elems[15].set_.size_ + sets_._Elems[16].set_.size_ + sets_._Elems[17].set_.size_ + sets_._Elems[18].set_.size_ + sets_._Elems[19].set_.size_ + sets_._Elems[20].set_.size_ + sets_._Elems[21].set_.size_ + sets_._Elems[22].set_.size_ + sets_._Elems[23].set_.size_ + sets_._Elems[24].set_.size_ + sets_._Elems[25].set_.size_ + sets_._Elems[26].set_.size_ + sets_._Elems[27].set_.size_ + sets_._Elems[28].set_.size_ + sets_._Elems[29].set_.size_ + sets_._Elems[30].set_.size_ + sets_._Elems[31].set_.size_} }}</DisplayString>
-    <DisplayString>{{ submaps={num_tables} }}</DisplayString>
-    <Expand>
-      <Item Name="[submaps]" Condition="s0_valid()" ExcludeView="simple">num_tables</Item>
-      <CustomListItems MaxItemsPerView="5000" ExcludeView="Test">
-        <Variable Name="idx" InitialValue="(size_t)0" />
-        <Variable Name="maxidx" InitialValue="(size_t)num_tables" />
-        <Variable Name="ctrl" InitialValue="sets_._Elems[0].set_.ctrl_" />
-        <Variable Name="slot" InitialValue="sets_._Elems[0].set_.slots_" />
-        <Variable Name="remaining" InitialValue="(size_t)0" />
-        <If Condition="s0_valid()">
-          <Loop>
-            <Break Condition="idx == maxidx" />
-            <If Condition="sets_._Elems[idx].set_.size_ &gt; 0 &amp;&amp; sets_._Elems[idx].set_.capacity_ &gt; 0 &amp;&amp; ((sets_._Elems[idx].set_.capacity_ + 1) &amp; sets_._Elems[idx].set_.capacity_) == 0 &amp;&amp; sets_._Elems[idx].set_.size_ &lt;= sets_._Elems[idx].set_.capacity_ &amp;&amp; sets_._Elems[idx].set_.ctrl_ != 0 &amp;&amp; sets_._Elems[idx].set_.slots_ != 0">
+            <Break Condition="idx == num_tables" />
+            <If Condition="sub_valid(idx) &amp;&amp; sets_._Elems[idx].set_.size_ &gt; 0">
               <Exec>ctrl = sets_._Elems[idx].set_.ctrl_</Exec>
               <Exec>slot = sets_._Elems[idx].set_.slots_</Exec>
               <Exec>remaining = sets_._Elems[idx].set_.capacity_</Exec>
@@ -303,6 +201,7 @@
   <Type Name="phmap::btree_set&lt;*,*,*&gt;">
     <AlternativeType Name="phmap::btree_multiset&lt;*,*,*&gt;" />
     <Intrinsic Name="is_valid" Expression="tree_.rightmost_ != 0 &amp;&amp; (((size_t)tree_.rightmost_ &amp; (sizeof(void*) - 1)) == 0) &amp;&amp; tree_.size_ &lt;= 0x0000FFFFFFFFFFFFULL" />
+    <Intrinsic Name="hdr" Expression="(unsigned char*)(p + sizeof(void*))"><Parameter Name="p" Type="char*" /></Intrinsic>
     <DisplayString Condition="!is_valid()">&lt;uninitialized&gt;</DisplayString>
     <DisplayString>{{ size={tree_.size_} }}</DisplayString>
     <Expand>
@@ -324,7 +223,7 @@
           <Exec>parent = *(char**)cur</Exec>
           <Exec>depth = 0</Exec>
           <Loop>
-            <Break Condition="parent == 0 || ((unsigned char*)(parent + sizeof(void*)))[3] != 0 || depth &gt;= 64" />
+            <Break Condition="parent == 0 || hdr(parent)[3] != 0 || depth &gt;= 64" />
             <Exec>cur = parent</Exec>
             <Exec>parent = *(char**)cur</Exec>
             <Exec>++depth</Exec>
@@ -335,21 +234,21 @@
           <!-- In-order traversal mirroring btree_iterator::increment() -->
           <Loop>
             <Break Condition="emitted &gt;= tree_.size_ || cur == 0" />
-            <Exec>cnt = ((unsigned char*)(cur + sizeof(void*)))[2]</Exec>
+            <Exec>cnt = hdr(cur)[2]</Exec>
             <Break Condition="pos &lt; 0 || pos &gt;= cnt" />
             <Item>(($T1*)(cur + slots_off))[pos]</Item>
             <Exec>++emitted</Exec>
             <Break Condition="emitted &gt;= tree_.size_" />
-            <If Condition="((unsigned char*)(cur + sizeof(void*)))[3] != 0">
+            <If Condition="hdr(cur)[3] != 0">
               <Exec>++pos</Exec>
               <If Condition="pos == cnt">
                 <Exec>depth = 0</Exec>
                 <Loop>
                   <Exec>parent = *(char**)cur</Exec>
-                  <Break Condition="pos &lt; cnt || parent == 0 || ((unsigned char*)(parent + sizeof(void*)))[3] != 0 || depth &gt;= 64" />
-                  <Exec>pos = ((unsigned char*)(cur + sizeof(void*)))[0]</Exec>
+                  <Break Condition="pos &lt; cnt || parent == 0 || hdr(parent)[3] != 0 || depth &gt;= 64" />
+                  <Exec>pos = hdr(cur)[0]</Exec>
                   <Exec>cur = parent</Exec>
-                  <Exec>cnt = ((unsigned char*)(cur + sizeof(void*)))[2]</Exec>
+                  <Exec>cnt = hdr(cur)[2]</Exec>
                   <Exec>++depth</Exec>
                 </Loop>
               </If>
@@ -358,7 +257,7 @@
               <Exec>cur = ((char**)(cur + children_off))[pos + 1]</Exec>
               <Exec>depth = 0</Exec>
               <Loop>
-                <Break Condition="cur == 0 || ((unsigned char*)(cur + sizeof(void*)))[3] != 0 || depth &gt;= 64" />
+                <Break Condition="cur == 0 || hdr(cur)[3] != 0 || depth &gt;= 64" />
                 <Exec>cur = ((char**)(cur + children_off))[0]</Exec>
                 <Exec>++depth</Exec>
               </Loop>
@@ -376,6 +275,7 @@
   <Type Name="phmap::btree_map&lt;*,*,*,*&gt;">
     <AlternativeType Name="phmap::btree_multimap&lt;*,*,*,*&gt;" />
     <Intrinsic Name="is_valid" Expression="tree_.rightmost_ != 0 &amp;&amp; (((size_t)tree_.rightmost_ &amp; (sizeof(void*) - 1)) == 0) &amp;&amp; tree_.size_ &lt;= 0x0000FFFFFFFFFFFFULL" />
+    <Intrinsic Name="hdr" Expression="(unsigned char*)(p + sizeof(void*))"><Parameter Name="p" Type="char*" /></Intrinsic>
     <DisplayString Condition="!is_valid()">&lt;uninitialized&gt;</DisplayString>
     <DisplayString>{{ size={tree_.size_} }}</DisplayString>
     <Expand>
@@ -397,7 +297,7 @@
           <Exec>parent = *(char**)cur</Exec>
           <Exec>depth = 0</Exec>
           <Loop>
-            <Break Condition="parent == 0 || ((unsigned char*)(parent + sizeof(void*)))[3] != 0 || depth &gt;= 64" />
+            <Break Condition="parent == 0 || hdr(parent)[3] != 0 || depth &gt;= 64" />
             <Exec>cur = parent</Exec>
             <Exec>parent = *(char**)cur</Exec>
             <Exec>++depth</Exec>
@@ -408,21 +308,21 @@
           <!-- In-order traversal mirroring btree_iterator::increment() -->
           <Loop>
             <Break Condition="emitted &gt;= tree_.size_ || cur == 0" />
-            <Exec>cnt = ((unsigned char*)(cur + sizeof(void*)))[2]</Exec>
+            <Exec>cnt = hdr(cur)[2]</Exec>
             <Break Condition="pos &lt; 0 || pos &gt;= cnt" />
             <Item>((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)(cur + slots_off))[pos].value</Item>
             <Exec>++emitted</Exec>
             <Break Condition="emitted &gt;= tree_.size_" />
-            <If Condition="((unsigned char*)(cur + sizeof(void*)))[3] != 0">
+            <If Condition="hdr(cur)[3] != 0">
               <Exec>++pos</Exec>
               <If Condition="pos == cnt">
                 <Exec>depth = 0</Exec>
                 <Loop>
                   <Exec>parent = *(char**)cur</Exec>
-                  <Break Condition="pos &lt; cnt || parent == 0 || ((unsigned char*)(parent + sizeof(void*)))[3] != 0 || depth &gt;= 64" />
-                  <Exec>pos = ((unsigned char*)(cur + sizeof(void*)))[0]</Exec>
+                  <Break Condition="pos &lt; cnt || parent == 0 || hdr(parent)[3] != 0 || depth &gt;= 64" />
+                  <Exec>pos = hdr(cur)[0]</Exec>
                   <Exec>cur = parent</Exec>
-                  <Exec>cnt = ((unsigned char*)(cur + sizeof(void*)))[2]</Exec>
+                  <Exec>cnt = hdr(cur)[2]</Exec>
                   <Exec>++depth</Exec>
                 </Loop>
               </If>
@@ -431,7 +331,7 @@
               <Exec>cur = ((char**)(cur + children_off))[pos + 1]</Exec>
               <Exec>depth = 0</Exec>
               <Loop>
-                <Break Condition="cur == 0 || ((unsigned char*)(cur + sizeof(void*)))[3] != 0 || depth &gt;= 64" />
+                <Break Condition="cur == 0 || hdr(cur)[3] != 0 || depth &gt;= 64" />
                 <Exec>cur = ((char**)(cur + children_off))[0]</Exec>
                 <Exec>++depth</Exec>
               </Loop>
@@ -501,77 +401,77 @@
   <Type Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::set_params&lt;*,*,*,*,*&gt;&gt;,*,*&gt;" Priority="MediumHigh">
     <AlternativeType Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::set_params&lt;*,*,*,*,*&gt;&gt; const,*,*&gt;" />
     <AlternativeType Name="phmap::priv::btree_iterator&lt;const phmap::priv::btree_node&lt;phmap::priv::set_params&lt;*,*,*,*,*&gt;&gt;,*,*&gt;" />
+    <Intrinsic Name="is_valid_node" Expression="node != 0 &amp;&amp; (((size_t)node &amp; (sizeof(void*) - 1)) == 0)" />
+    <Intrinsic Name="cnt" Expression="((unsigned char*)((char*)node + sizeof(void*)))[2]" />
     <Intrinsic Name="slots_off" Expression="(size_t)node-&gt;kSlotsOffset" />
     <DisplayString Condition="node == 0 &amp;&amp; position == -1">end() / unset</DisplayString>
-    <DisplayString Condition="node == 0 || (((size_t)node &amp; (sizeof(void*) - 1)) != 0)">&lt;uninitialized&gt;</DisplayString>
-    <DisplayString Condition="position &lt; 0 || position &gt;= ((unsigned char*)((char*)node + sizeof(void*)))[2]">end()</DisplayString>
+    <DisplayString Condition="!is_valid_node()">&lt;uninitialized&gt;</DisplayString>
+    <DisplayString Condition="position &lt; 0 || position &gt;= cnt()">end()</DisplayString>
     <DisplayString>{(($T1*)((char*)node + slots_off()))[position]}</DisplayString>
     <Expand>
-      <ExpandedItem Condition="node != 0 &amp;&amp; (((size_t)node &amp; (sizeof(void*) - 1)) == 0) &amp;&amp; position &gt;= 0 &amp;&amp; position &lt; ((unsigned char*)((char*)node + sizeof(void*)))[2]">(($T1*)((char*)node + slots_off()))[position]</ExpandedItem>
+      <ExpandedItem Condition="is_valid_node() &amp;&amp; position &gt;= 0 &amp;&amp; position &lt; cnt()">(($T1*)((char*)node + slots_off()))[position]</ExpandedItem>
     </Expand>
   </Type>
 
   <Type Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::map_params&lt;*,*,*,*,*,*&gt;&gt;,*,*&gt;" Priority="MediumHigh">
     <AlternativeType Name="phmap::priv::btree_iterator&lt;phmap::priv::btree_node&lt;phmap::priv::map_params&lt;*,*,*,*,*,*&gt;&gt; const,*,*&gt;" />
     <AlternativeType Name="phmap::priv::btree_iterator&lt;const phmap::priv::btree_node&lt;phmap::priv::map_params&lt;*,*,*,*,*,*&gt;&gt;,*,*&gt;" />
+    <Intrinsic Name="is_valid_node" Expression="node != 0 &amp;&amp; (((size_t)node &amp; (sizeof(void*) - 1)) == 0)" />
+    <Intrinsic Name="cnt" Expression="((unsigned char*)((char*)node + sizeof(void*)))[2]" />
     <Intrinsic Name="slots_off" Expression="(size_t)node-&gt;kSlotsOffset" />
     <DisplayString Condition="node == 0 &amp;&amp; position == -1">end() / unset</DisplayString>
-    <DisplayString Condition="node == 0 || (((size_t)node &amp; (sizeof(void*) - 1)) != 0)">&lt;uninitialized&gt;</DisplayString>
-    <DisplayString Condition="position &lt; 0 || position &gt;= ((unsigned char*)((char*)node + sizeof(void*)))[2]">end()</DisplayString>
+    <DisplayString Condition="!is_valid_node()">&lt;uninitialized&gt;</DisplayString>
+    <DisplayString Condition="position &lt; 0 || position &gt;= cnt()">end()</DisplayString>
     <DisplayString>{((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)((char*)node + slots_off()))[position].value}</DisplayString>
     <Expand>
-      <ExpandedItem Condition="node != 0 &amp;&amp; (((size_t)node &amp; (sizeof(void*) - 1)) == 0) &amp;&amp; position &gt;= 0 &amp;&amp; position &lt; ((unsigned char*)((char*)node + sizeof(void*)))[2]">((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)((char*)node + slots_off()))[position].value</ExpandedItem>
+      <ExpandedItem Condition="is_valid_node() &amp;&amp; position &gt;= 0 &amp;&amp; position &lt; cnt()">((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)((char*)node + slots_off()))[position].value</ExpandedItem>
     </Expand>
   </Type>
 
   <!-- =================================================================== -->
   <!-- C++17 node_handle (extract() return values)                         -->
   <!-- Supports both std::optional (_Has_value) and phmap::optional        -->
-  <!-- (engaged_) via Optional="true" expressions.                         -->
+  <!-- (engaged_) via Optional="true" intrinsics.                          -->
   <!-- =================================================================== -->
   <Type Name="phmap::priv::node_handle&lt;phmap::priv::FlatHashSetPolicy&lt;*&gt;,*,*,*&gt;" Priority="MediumHigh">
     <AlternativeType Name="phmap::priv::node_handle&lt;phmap::priv::set_params&lt;*,*,*,*,*&gt;,*,*,*&gt;" />
-    <DisplayString Condition="!alloc_._Has_value" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_._Has_value" Optional="true">{*($T1*)&amp;slot_space_}</DisplayString>
-    <DisplayString Condition="!alloc_.engaged_" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_.engaged_" Optional="true">{*($T1*)&amp;slot_space_}</DisplayString>
+    <Intrinsic Name="has_val" Expression="alloc_._Has_value" Optional="true" />
+    <Intrinsic Name="has_val" Expression="alloc_.engaged_" Optional="true" />
+    <DisplayString Condition="!has_val()">empty</DisplayString>
+    <DisplayString>{*($T1*)&amp;slot_space_}</DisplayString>
     <Expand>
-      <ExpandedItem Condition="alloc_._Has_value" Optional="true">*($T1*)&amp;slot_space_</ExpandedItem>
-      <ExpandedItem Condition="alloc_.engaged_" Optional="true">*($T1*)&amp;slot_space_</ExpandedItem>
+      <ExpandedItem Condition="has_val()">*($T1*)&amp;slot_space_</ExpandedItem>
     </Expand>
   </Type>
 
   <Type Name="phmap::priv::node_handle&lt;phmap::priv::FlatHashMapPolicy&lt;*,*&gt;,*,*,*&gt;" Priority="MediumHigh">
     <AlternativeType Name="phmap::priv::node_handle&lt;phmap::priv::map_params&lt;*,*,*,*,*,*&gt;,*,*,*&gt;" />
-    <DisplayString Condition="!alloc_._Has_value" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_._Has_value" Optional="true">{((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)&amp;slot_space_)-&gt;value}</DisplayString>
-    <DisplayString Condition="!alloc_.engaged_" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_.engaged_" Optional="true">{((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)&amp;slot_space_)-&gt;value}</DisplayString>
+    <Intrinsic Name="has_val" Expression="alloc_._Has_value" Optional="true" />
+    <Intrinsic Name="has_val" Expression="alloc_.engaged_" Optional="true" />
+    <DisplayString Condition="!has_val()">empty</DisplayString>
+    <DisplayString>{((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)&amp;slot_space_)-&gt;value}</DisplayString>
     <Expand>
-      <ExpandedItem Condition="alloc_._Has_value" Optional="true">((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)&amp;slot_space_)-&gt;value</ExpandedItem>
-      <ExpandedItem Condition="alloc_.engaged_" Optional="true">((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)&amp;slot_space_)-&gt;value</ExpandedItem>
+      <ExpandedItem Condition="has_val()">((phmap::priv::map_slot_type&lt;$T1,$T2&gt;*)&amp;slot_space_)-&gt;value</ExpandedItem>
     </Expand>
   </Type>
 
   <Type Name="phmap::priv::node_handle&lt;phmap::priv::NodeHashSetPolicy&lt;*&gt;,*,*,*&gt;" Priority="MediumHigh">
-    <DisplayString Condition="!alloc_._Has_value" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_._Has_value" Optional="true">{**($T1**)&amp;slot_space_}</DisplayString>
-    <DisplayString Condition="!alloc_.engaged_" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_.engaged_" Optional="true">{**($T1**)&amp;slot_space_}</DisplayString>
+    <Intrinsic Name="has_val" Expression="alloc_._Has_value" Optional="true" />
+    <Intrinsic Name="has_val" Expression="alloc_.engaged_" Optional="true" />
+    <DisplayString Condition="!has_val()">empty</DisplayString>
+    <DisplayString>{**($T1**)&amp;slot_space_}</DisplayString>
     <Expand>
-      <ExpandedItem Condition="alloc_._Has_value" Optional="true">**($T1**)&amp;slot_space_</ExpandedItem>
-      <ExpandedItem Condition="alloc_.engaged_" Optional="true">**($T1**)&amp;slot_space_</ExpandedItem>
+      <ExpandedItem Condition="has_val()">**($T1**)&amp;slot_space_</ExpandedItem>
     </Expand>
   </Type>
 
   <Type Name="phmap::priv::node_handle&lt;phmap::priv::NodeHashMapPolicy&lt;*,*&gt;,*,*,*&gt;" Priority="MediumHigh">
-    <DisplayString Condition="!alloc_._Has_value" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_._Has_value" Optional="true">{**(std::pair&lt;$T1 const,$T2&gt;**)&amp;slot_space_}</DisplayString>
-    <DisplayString Condition="!alloc_.engaged_" Optional="true">empty</DisplayString>
-    <DisplayString Condition="alloc_.engaged_" Optional="true">{**(std::pair&lt;$T1 const,$T2&gt;**)&amp;slot_space_}</DisplayString>
+    <Intrinsic Name="has_val" Expression="alloc_._Has_value" Optional="true" />
+    <Intrinsic Name="has_val" Expression="alloc_.engaged_" Optional="true" />
+    <DisplayString Condition="!has_val()">empty</DisplayString>
+    <DisplayString>{**(std::pair&lt;$T1 const,$T2&gt;**)&amp;slot_space_}</DisplayString>
     <Expand>
-      <ExpandedItem Condition="alloc_._Has_value" Optional="true">**(std::pair&lt;$T1 const,$T2&gt;**)&amp;slot_space_</ExpandedItem>
-      <ExpandedItem Condition="alloc_.engaged_" Optional="true">**(std::pair&lt;$T1 const,$T2&gt;**)&amp;slot_space_</ExpandedItem>
+      <ExpandedItem Condition="has_val()">**(std::pair&lt;$T1 const,$T2&gt;**)&amp;slot_space_</ExpandedItem>
     </Expand>
   </Type>
 
