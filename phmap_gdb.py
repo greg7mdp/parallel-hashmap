@@ -1,896 +1,490 @@
 # GDB pretty-printers for parallel-hashmap (https://github.com/greg7mdp/parallel-hashmap)
 #
 # Supports:
-#   - Hash containers:
-#       phmap::flat_hash_set, phmap::flat_hash_map,
-#       phmap::node_hash_set, phmap::node_hash_map,
-#       phmap::parallel_flat_hash_set, phmap::parallel_flat_hash_map,
-#       phmap::parallel_node_hash_set, phmap::parallel_node_hash_map
-#       (including phmap::pmr::* and phmap::parallel_*_m aliases)
-#   - B-tree containers:
-#       phmap::btree_set, phmap::btree_multiset,
-#       phmap::btree_map, phmap::btree_multimap
-#       (including phmap::pmr::btree_* aliases)
-#   - Iterators (iterator and const_iterator) for hash, parallel hash, and btree containers
+#   - Hash containers: flat_hash_{set,map}, node_hash_{set,map},
+#       parallel_{flat,node}_hash_{set,map} (incl. pmr::* and parallel_*_m)
+#   - B-tree containers: btree_{set,multiset,map,multimap} (incl. pmr::*)
+#   - Iterators (iterator / const_iterator) for hash, parallel hash, and btree
 #   - C++17 node handles (extract() return values) and map_slot_type
 #
-# Installation:
-#   Add the following to your $HOME/.gdbinit (or run interactively in GDB):
-#
-#   python
-#   import sys
-#   sys.path.insert(0, '/path/to/parallel-hashmap')
-#   import phmap_gdb
-#   end
-#
-#   Or simply:
+# Usage (in GDB or ~/.gdbinit):
 #   source /path/to/parallel-hashmap/phmap_gdb.py
 
 import struct
 import gdb
 import gdb.printing
 
-_CTRL_CHUNK_SIZE = 4096
-_MAX_BTREE_DEPTH = 64
 
+def build_pretty_printer():
+    """Build the phmap pretty-printer collection (self-contained so `source`ing
+    multiple visualizer files into GDB's global namespace cannot collide)."""
 
-# ---------------------------------------------------------------------------
-# General helpers
-# ---------------------------------------------------------------------------
+    CTRL_CHUNK_SIZE = 4096
+    MAX_BTREE_DEPTH = 64
+    UINT_FMT = {1: "B", 2: "H", 4: "I", 8: "Q"}
 
-def _align_up(n, align):
-    if align <= 1:
-        return n
-    return (n + align - 1) & ~(align - 1)
+    def align_up(n, align):
+        return n if align <= 1 else (n + align - 1) & ~(align - 1)
 
+    def strip_type(t):
+        return t.unqualified().strip_typedefs()
 
-def _is_valid_capacity(capacity):
-    return capacity > 0 and ((capacity + 1) & capacity) == 0
+    def type_tag(t):
+        st = strip_type(t)
+        return st.tag or str(st)
 
-
-def _strip_type(t):
-    return t.unqualified().strip_typedefs()
-
-
-def _target_endian_prefix():
-    try:
-        out = gdb.execute("show endian", to_string=True)
-        if "big endian" in out:
-            return ">"
-    except gdb.error:
-        pass
-    return "<"
-
-
-def _uint_struct_fmt(size):
-    if size == 1:
-        return "B"
-    if size == 2:
-        return "H"
-    if size == 4:
-        return "I"
-    if size == 8:
-        return "Q"
-    raise ValueError(f"Unsupported integer byte size: {size}")
-
-
-def _type_tag(t):
-    st = _strip_type(t)
-    return st.tag or str(st)
-
-
-def _is_map_slot_type(t):
-    tag = _type_tag(t)
-    return tag.startswith("phmap::priv::map_slot_type<")
-
-
-def _strip_internal_typedefs(val):
-    """Strip phmap/std trait typedef wrappers while preserving user typedefs."""
-    while val.type.code == gdb.TYPE_CODE_TYPEDEF:
-        name = val.type.name or ""
-        if (
-            name.endswith("::slot_type")
-            or name.startswith("std::remove_cv<")
-            or name.startswith("std::remove_reference<")
-        ):
-            val = val.cast(val.type.target())
-        else:
-            break
-    return val
-
-
-def _unwrap_slot(slot_val, is_node):
-    """Extract the user value_type from a hash/btree slot value."""
-    if is_node:
-        if int(slot_val) == 0:
-            return None
-        return _strip_internal_typedefs(slot_val.dereference())
-    if _is_map_slot_type(slot_val.type):
-        return slot_val["value"]
-    return _strip_internal_typedefs(slot_val)
-
-
-def _is_optional_engaged(opt_val):
-    """Check whether a std::optional or phmap::optional holds a value."""
-    t = _strip_type(opt_val.type)
-    # libstdc++ std::optional: _M_payload._M_engaged
-    try:
-        return bool(opt_val["_M_payload"]["_M_engaged"])
-    except gdb.error:
-        pass
-    # libc++ std::optional: __engaged_
-    try:
-        return bool(opt_val["__engaged_"])
-    except gdb.error:
-        pass
-    # phmap::optional (C++11/14): engaged_
-    try:
-        return bool(opt_val["engaged_"])
-    except gdb.error:
-        pass
-    # Fallback: walk base classes/fields for any bool field named *engaged*
-    def _find_engaged(val, depth=0):
-        if depth > 6:
-            return None
-        vt = _strip_type(val.type)
-        for f in vt.fields():
-            if f.is_base_class:
-                res = _find_engaged(val.cast(f.type), depth + 1)
-                if res is not None:
-                    return res
-            elif f.name and "engaged" in f.name:
-                return bool(val[f])
-        return None
-
-    res = _find_engaged(opt_val)
-    return bool(res) if res is not None else False
-
-
-def _get_std_array_elems(arr_val):
-    """Return (c_array_val, length) for std::array across libstdc++, libc++, MSVC."""
-    t = _strip_type(arr_val.type)
-    for field_name in ("_M_elems", "__elems_", "_Elems"):
+    def endian():
         try:
-            elems = arr_val[field_name]
-            lo, hi = _strip_type(elems.type).range()
-            return elems, (hi - lo + 1)
-        except (gdb.error, RuntimeError):
-            pass
+            return ">" if "big endian" in gdb.execute("show endian", to_string=True) else "<"
+        except gdb.error:
+            return "<"
 
-    for f in t.fields():
-        if not f.is_base_class and hasattr(f, "bitpos") and f.bitpos is not None:
-            ft = _strip_type(f.type)
-            if ft.code == gdb.TYPE_CODE_ARRAY:
-                lo, hi = ft.range()
-                return arr_val[f], (hi - lo + 1)
+    def get_nested(val, *names):
+        for n in names:
+            val = val[n]
+        return val
 
-    raise gdb.error(f"Could not locate elements array in {t}")
+    def strip_internal_typedefs(val):
+        while val.type.code == gdb.TYPE_CODE_TYPEDEF:
+            name = val.type.name or ""
+            if name.endswith("::slot_type") or name.startswith(("std::remove_cv", "std::remove_reference")):
+                val = val.cast(val.type.target())
+            else:
+                break
+        return val
 
+    def unwrap_slot(slot_val, is_node):
+        if is_node:
+            return None if int(slot_val) == 0 else strip_internal_typedefs(slot_val.dereference())
+        if type_tag(slot_val.type).startswith("phmap::priv::map_slot_type<"):
+            return slot_val["value"]
+        return strip_internal_typedefs(slot_val)
 
-def _find_field_of_type(val, target_type, depth=0):
-    """Recursively search fields and base classes for a member matching target_type."""
-    if depth > 12:
-        return None
-    vt = _strip_type(val.type)
-    for f in vt.fields():
-        if f.is_base_class:
-            res = _find_field_of_type(val.cast(f.type), target_type, depth + 1)
-            if res is not None:
-                return res
-        elif hasattr(f, "bitpos") and f.bitpos is not None:
-            ft = _strip_type(f.type)
-            if ft == target_type:
-                return val[f]
-            if ft.code in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION):
-                res = _find_field_of_type(val[f], target_type, depth + 1)
-                if res is not None:
-                    return res
-    return None
+    def is_optional_engaged(opt_val):
+        for path in (("_M_payload", "_M_engaged"), ("__engaged_",), ("_Has_value",), ("engaged_",)):
+            try:
+                return bool(get_nested(opt_val, *path))
+            except gdb.error:
+                pass
 
+        def _walk(v, depth=0):
+            if depth > 6:
+                return None
+            for f in strip_type(v.type).fields():
+                if f.is_base_class:
+                    res = _walk(v.cast(f.type), depth + 1)
+                    if res is not None:
+                        return res
+                elif f.name and ("engaged" in f.name or f.name == "_Has_value"):
+                    return bool(v[f])
+            return None
 
-# ---------------------------------------------------------------------------
-# Hash table helpers & printers
-# ---------------------------------------------------------------------------
+        return bool(_walk(opt_val))
 
-def _validate_raw_hash_set(val):
-    """Validate raw_hash_set invariants; returns (ok, size, capacity, ctrl, slots)."""
-    try:
-        size = int(val["size_"])
-        capacity = int(val["capacity_"])
-        ctrl = val["ctrl_"]
-        slots = val["slots_"]
-    except gdb.error:
-        return False, 0, 0, None, None
+    def std_array_elems(arr_val):
+        t = strip_type(arr_val.type)
+        for name in ("_M_elems", "__elems_", "_Elems"):
+            try:
+                elems = arr_val[name]
+                lo, hi = strip_type(elems.type).range()
+                return elems, hi - lo + 1
+            except (gdb.error, RuntimeError):
+                pass
+        for f in t.fields():
+            if not f.is_base_class and getattr(f, "bitpos", None) is not None:
+                ft = strip_type(f.type)
+                if ft.code == gdb.TYPE_CODE_ARRAY:
+                    lo, hi = ft.range()
+                    return arr_val[f], hi - lo + 1
+        raise gdb.error(f"Could not locate elements array in {t}")
 
-    if capacity == 0:
-        return size == 0, 0, 0, ctrl, slots
+    # -- Hash & parallel hash tables ----------------------------------------
 
-    if not _is_valid_capacity(capacity):
-        return False, 0, 0, None, None
-    if size < 0 or size > capacity:
-        return False, 0, 0, None, None
-    if int(ctrl) == 0 or int(slots) == 0:
-        return False, 0, 0, None, None
-
-    return True, size, capacity, ctrl, slots
-
-
-def _raw_hash_slot_iter(val, is_node):
-    """Lazily yield unwrapped elements from a raw_hash_set using chunked memory reads."""
-    ok, size, capacity, ctrl, slots = _validate_raw_hash_set(val)
-    if not ok or size == 0:
-        return
-
-    inferior = gdb.selected_inferior()
-    ctrl_base = int(ctrl)
-    found = 0
-    pos = 0
-
-    while pos < capacity and found < size:
-        chunk_len = min(_CTRL_CHUNK_SIZE, capacity - pos)
+    def validate_raw_hash(val):
         try:
-            mem = bytes(inferior.read_memory(ctrl_base + pos, chunk_len))
-        except gdb.MemoryError:
+            size, cap = int(val["size_"]), int(val["capacity_"])
+            ctrl, slots = val["ctrl_"], val["slots_"]
+        except gdb.error:
+            return False, 0, 0, None, None
+        if cap == 0:
+            return size == 0, 0, 0, ctrl, slots
+        if cap < 0 or ((cap + 1) & cap) != 0 or size < 0 or size > cap or int(ctrl) == 0 or int(slots) == 0:
+            return False, 0, 0, None, None
+        return True, size, cap, ctrl, slots
+
+    def raw_hash_iter(val, is_node):
+        ok, size, cap, ctrl, slots = validate_raw_hash(val)
+        if not ok or size == 0:
             return
+        inf, ctrl_base, found, pos = gdb.selected_inferior(), int(ctrl), 0, 0
+        while pos < cap and found < size:
+            n = min(CTRL_CHUNK_SIZE, cap - pos)
+            try:
+                mem = bytes(inf.read_memory(ctrl_base + pos, n))
+            except gdb.MemoryError:
+                return
+            for off, b in enumerate(mem):
+                if b < 0x80:  # IsFull(ctrl_t c) <=> c >= 0
+                    try:
+                        elem = unwrap_slot(slots[pos + off], is_node)
+                    except gdb.MemoryError:
+                        return
+                    if elem is not None:
+                        yield elem
+                    found += 1
+                    if found >= size:
+                        return
+            pos += n
 
-        for offset, byte in enumerate(mem):
-            # IsFull(ctrl_t c) <=> c >= 0 <=> unsigned byte < 0x80
-            if byte < 0x80:
-                idx = pos + offset
-                try:
-                    elem = _unwrap_slot(slots[idx], is_node)
-                except gdb.MemoryError:
-                    return
-                if elem is not None:
-                    yield elem
-                found += 1
-                if found >= size:
-                    return
-        pos += chunk_len
-
-
-def _parallel_hash_info(val):
-    """Return (ok, total_size, elems, num_tables) for a parallel_hash_set."""
-    try:
-        elems, num_tables = _get_std_array_elems(val["sets_"])
-    except gdb.error:
-        return False, 0, None, 0
-
-    if num_tables <= 0 or num_tables > 4096:
-        return False, 0, None, 0
-
-    total_size = 0
-    for i in range(num_tables):
+    def parallel_hash_info(val):
         try:
-            sub = elems[i]["set_"]
+            elems, n = std_array_elems(val["sets_"])
         except gdb.error:
             return False, 0, None, 0
-        ok, sz, _, _, _ = _validate_raw_hash_set(sub)
-        if not ok:
+        if not (0 < n <= 4096):
             return False, 0, None, 0
-        total_size += sz
+        total = 0
+        for i in range(n):
+            try:
+                ok, sz = validate_raw_hash(elems[i]["set_"])[:2]
+            except gdb.error:
+                return False, 0, None, 0
+            if not ok:
+                return False, 0, None, 0
+            total += sz
+        return True, total, elems, n
 
-    return True, total_size, elems, num_tables
+    def parallel_hash_iter(val, is_node):
+        ok, total, elems, n = parallel_hash_info(val)
+        if ok and total > 0:
+            for i in range(n):
+                yield from raw_hash_iter(elems[i]["set_"], is_node)
 
+    # -- B-tree layout, validation & traversal ------------------------------
 
-def _parallel_slot_iter(val, is_node):
-    ok, total_size, elems, num_tables = _parallel_hash_info(val)
-    if not ok or total_size == 0:
-        return
-    for i in range(num_tables):
-        yield from _raw_hash_slot_iter(elems[i]["set_"], is_node)
+    def lookup_node_enum(node_tag, name):
+        for expr in (f"'{node_tag}::{name}'", f"{node_tag}::{name}"):
+            try:
+                return int(gdb.parse_and_eval(expr))
+            except (gdb.error, TypeError, ValueError):
+                pass
+        return None
 
-
-def _iter_map_children(elem_iter):
-    idx = 0
-    for elem in elem_iter:
-        yield (str(idx), elem["first"])
-        idx += 1
-        yield (str(idx), elem["second"])
-        idx += 1
-
-
-def _iter_set_children(elem_iter):
-    for idx, elem in enumerate(elem_iter):
-        yield (str(idx), elem)
-
-
-def _plural_elements(n):
-    return "1 element" if n == 1 else f"{n} elements"
-
-
-class HashContainerPrinter:
-    """Pretty-printer for phmap::{flat,node}_hash_{map,set}."""
-
-    def __init__(self, val, name, is_map, is_node):
-        self.val = val
-        self.name = name
-        self.is_map = is_map
-        self.is_node = is_node
-
-    def to_string(self):
-        ok, size, _, _, _ = _validate_raw_hash_set(self.val)
-        if not ok:
-            return f"{self.name} <uninitialized>"
-        return f"{self.name} with {_plural_elements(size)}"
-
-    def children(self):
-        it = _raw_hash_slot_iter(self.val, self.is_node)
-        return _iter_map_children(it) if self.is_map else _iter_set_children(it)
-
-    def display_hint(self):
-        return "map" if self.is_map else "array"
-
-
-class ParallelHashContainerPrinter:
-    """Pretty-printer for phmap::parallel_{flat,node}_hash_{map,set}."""
-
-    def __init__(self, val, name, is_map, is_node):
-        self.val = val
-        self.name = name
-        self.is_map = is_map
-        self.is_node = is_node
-
-    def to_string(self):
-        ok, size, _, _ = _parallel_hash_info(self.val)
-        if not ok:
-            return f"{self.name} <uninitialized>"
-        return f"{self.name} with {_plural_elements(size)}"
-
-    def children(self):
-        it = _parallel_slot_iter(self.val, self.is_node)
-        return _iter_map_children(it) if self.is_map else _iter_set_children(it)
-
-    def display_hint(self):
-        return "map" if self.is_map else "array"
-
-
-# ---------------------------------------------------------------------------
-# B-tree helpers & printers
-# ---------------------------------------------------------------------------
-
-class _BtreeLayout:
-    __slots__ = (
-        "ptr_size",
-        "field_size",
-        "slot_type",
-        "slot_ptr_type",
-        "slot_size",
-        "offset_fields",
-        "offset_values",
-        "offset_children",
-        "k_node_values",
-        "is_map_slot",
-        "endian",
-        "header_fmt",
-        "header_size",
-        "ptr_fmt",
-    )
-
-    def __init__(self, node_ptr_type):
-        node_ptr_t = _strip_type(node_ptr_type)
-        node_t = _strip_type(node_ptr_t.target())
-        node_tag = _type_tag(node_t)
-        params_t = _strip_type(node_t.template_argument(0))
-        params_tag = _type_tag(params_t)
-        is_map_params = params_tag.startswith("phmap::priv::map_params<")
-
-        self.ptr_size = node_ptr_t.sizeof
-        self.endian = _target_endian_prefix()
-        self.ptr_fmt = self.endian + _uint_struct_fmt(self.ptr_size)
-
-        # TargetNodeSize: arg 4 for map_params, arg 3 for set_params
-        target_node_size = 256
-        try:
-            arg_idx = 4 if is_map_params else 3
-            target_node_size = int(params_t.template_argument(arg_idx))
-        except (gdb.error, RuntimeError, ValueError):
-            pass
-
-        # Resolve slot_type
-        slot_type = None
-        try:
-            slot_type = _strip_type(gdb.lookup_type(f"{node_tag}::slot_type"))
-        except gdb.error:
-            pass
-        if slot_type is None:
-            if is_map_params:
-                k_t = params_t.template_argument(0)
-                v_t = params_t.template_argument(1)
-                slot_type = _strip_type(
-                    gdb.lookup_type(f"phmap::priv::map_slot_type<{k_t}, {v_t}>")
-                )
-            else:
-                slot_type = _strip_type(params_t.template_argument(0))
-
-        self.slot_type = slot_type
-        self.slot_ptr_type = slot_type.pointer()
-        self.slot_size = slot_type.sizeof
-        slot_align = slot_type.alignof
-        self.is_map_slot = _is_map_slot_type(slot_type)
-
-        # Resolve field_type (uint8_t or uint16_t)
-        field_size = None
-        try:
-            field_t = _strip_type(gdb.lookup_type(f"{node_tag}::field_type"))
-            field_size = field_t.sizeof
-        except gdb.error:
-            pass
-        if field_size is None:
-            k_slot_space = target_node_size - (self.ptr_size + 4)
-            field_size = 2 if (self.slot_size > 0 and k_slot_space // self.slot_size > 255) else 1
-
-        self.field_size = field_size
-        self.offset_fields = self.ptr_size
-        self.offset_values = _align_up(self.offset_fields + 4 * field_size, slot_align)
-
-        # Compute kNodeValues using the exact NodeTargetValues binary search from btree.h
-        lo, hi = 0, target_node_size
-        while lo < hi:
-            mid = (lo + hi) // 2 + 1
-            sz_n = _align_up(self.offset_values + self.slot_size * mid, self.ptr_size)
-            if sz_n > target_node_size:
-                hi = mid - 1
-            else:
-                lo = mid
-        self.k_node_values = max(lo, 3)
-
-        self.offset_children = _align_up(
-            self.offset_values + self.slot_size * self.k_node_values,
-            self.ptr_size,
+    class BtreeLayout:
+        __slots__ = (
+            "ptr_size", "slot_ptr_type", "slot_size", "offset_values",
+            "offset_children", "k_node_values", "is_map_slot",
+            "endian", "header_fmt", "header_size", "ptr_char",
         )
 
-        f_fmt = _uint_struct_fmt(field_size)
-        p_fmt = _uint_struct_fmt(self.ptr_size)
-        self.header_fmt = f"{self.endian}{p_fmt}4{f_fmt}"
-        self.header_size = struct.calcsize(self.header_fmt)
+        def __init__(self, node_ptr_type):
+            node_ptr_t = strip_type(node_ptr_type)
+            node_t = strip_type(node_ptr_t.target())
+            node_tag = type_tag(node_t)
+            params_t = strip_type(node_t.template_argument(0))
+            is_map = type_tag(params_t).startswith("phmap::priv::map_params<")
 
-    def read_header(self, inferior, node_addr):
-        raw = bytes(inferior.read_memory(node_addr, self.header_size))
-        parent, position, start, count, max_count = struct.unpack(self.header_fmt, raw)
-        is_leaf = max_count != 0
-        return parent, position, start, count, max_count, is_leaf
+            self.ptr_size = node_ptr_t.sizeof
+            self.endian = endian()
+            self.ptr_char = UINT_FMT[self.ptr_size]
 
-    def read_children(self, inferior, node_addr, num_children):
-        total_bytes = num_children * self.ptr_size
-        raw = bytes(inferior.read_memory(node_addr + self.offset_children, total_bytes))
-        fmt = f"{self.endian}{num_children}{_uint_struct_fmt(self.ptr_size)}"
-        return struct.unpack(fmt, raw)
+            target_node_size = 256
+            try:
+                target_node_size = int(params_t.template_argument(4 if is_map else 3))
+            except (gdb.error, RuntimeError, ValueError, TypeError):
+                pass
 
-    def read_slot(self, node_addr, index):
-        addr = node_addr + self.offset_values + index * self.slot_size
-        slot_val = gdb.Value(addr).cast(self.slot_ptr_type).dereference()
-        if self.is_map_slot:
-            return slot_val["value"]
-        return slot_val
+            try:
+                slot_type = strip_type(gdb.lookup_type(f"{node_tag}::slot_type"))
+            except gdb.error:
+                if is_map:
+                    k_t, v_t = params_t.template_argument(0), params_t.template_argument(1)
+                    slot_type = strip_type(gdb.lookup_type(f"phmap::priv::map_slot_type<{k_t}, {v_t}>"))
+                else:
+                    slot_type = strip_type(params_t.template_argument(0))
 
+            self.slot_ptr_type = slot_type.pointer()
+            self.slot_size = slot_type.sizeof
+            self.is_map_slot = type_tag(slot_type).startswith("phmap::priv::map_slot_type<")
 
-def _extract_btree_root(tree_val, node_ptr_type):
-    """Extract root btree_node* from std::tuple<key_compare, allocator_type, node_type*>."""
-    target_t = _strip_type(node_ptr_type)
-    root_val = _find_field_of_type(tree_val["root_"], target_t)
-    if root_val is not None:
-        return int(root_val)
-    return None
+            try:
+                field_size = strip_type(gdb.lookup_type(f"{node_tag}::field_type")).sizeof
+            except gdb.error:
+                space = target_node_size - (self.ptr_size + 4)
+                field_size = 2 if (self.slot_size > 0 and space // self.slot_size > 255) else 1
 
+            # Prefer compiler-exported enum constants (kSlotsOffset/kChildrenOffset/kNodeValues) when present.
+            slots_off = lookup_node_enum(node_tag, "kSlotsOffset")
+            if slots_off is None:
+                slots_off = align_up(self.ptr_size + 4 * field_size, slot_type.alignof)
+            self.offset_values = slots_off
 
-def _validate_btree(val):
-    """Return (ok, size, root_addr, layout) for a phmap::btree_* container."""
-    try:
-        tree = val["tree_"]
-        size = int(tree["size_"])
-        rightmost = tree["rightmost_"]
-        rightmost_addr = int(rightmost)
-    except gdb.error:
+            k_nv = lookup_node_enum(node_tag, "kNodeValues")
+            if k_nv is None:
+                k_nv = max((target_node_size - slots_off) // self.slot_size, 3) if self.slot_size > 0 else 3
+            self.k_node_values = k_nv
+
+            children_off = lookup_node_enum(node_tag, "kChildrenOffset")
+            if children_off is None:
+                children_off = align_up(slots_off + self.slot_size * k_nv, self.ptr_size)
+            self.offset_children = children_off
+
+            self.header_fmt = f"{self.endian}{self.ptr_char}4{UINT_FMT[field_size]}"
+            self.header_size = struct.calcsize(self.header_fmt)
+
+        def read_header(self, inf, addr):
+            parent, pos, start, count, max_count = struct.unpack(
+                self.header_fmt, bytes(inf.read_memory(addr, self.header_size))
+            )
+            return parent, pos, start, count, max_count, max_count != 0
+
+        def read_children(self, inf, addr, n):
+            raw = bytes(inf.read_memory(addr + self.offset_children, n * self.ptr_size))
+            return struct.unpack(f"{self.endian}{n}{self.ptr_char}", raw)
+
+        def read_slot(self, addr, idx):
+            sv = gdb.Value(addr + self.offset_values + idx * self.slot_size).cast(self.slot_ptr_type).dereference()
+            return sv["value"] if self.is_map_slot else sv
+
+    def validate_btree(val):
+        try:
+            tree = val["tree_"]
+            size, rm = int(tree["size_"]), tree["rightmost_"]
+            cur = int(rm)
+        except gdb.error:
+            return False, 0, 0, None
+        if size < 0 or cur == 0:
+            return False, 0, 0, None
+        try:
+            layout = BtreeLayout(rm.type)
+            inf = gdb.selected_inferior()
+            # Climb from rightmost_ via parent pointers until parent is a leaf (root's parent == leftmost).
+            seen = set()
+            for _ in range(MAX_BTREE_DEPTH):
+                if cur in seen:
+                    return False, 0, 0, None
+                seen.add(cur)
+                parent, _, _, count, max_count, is_leaf = layout.read_header(inf, cur)
+                if count > layout.k_node_values or (is_leaf and max_count > layout.k_node_values) or parent == 0:
+                    return False, 0, 0, None
+                if layout.read_header(inf, parent)[5]:
+                    return ((size == 0) == (count == 0)), size, cur, layout
+                cur = parent
+        except (gdb.error, gdb.MemoryError, RuntimeError, ValueError, KeyError):
+            pass
         return False, 0, 0, None
 
-    if size < 0 or rightmost_addr == 0:
-        return False, 0, 0, None
+    def btree_iter(val):
+        ok, size, root_addr, layout = validate_btree(val)
+        if not ok or size == 0:
+            return
+        inf = gdb.selected_inferior()
 
-    root_addr = _extract_btree_root(tree, rightmost.type)
-    if root_addr is None or root_addr == 0:
-        return False, 0, 0, None
+        def _frame(addr):
+            _, _, _, count, max_count, is_leaf = layout.read_header(inf, addr)
+            if count > layout.k_node_values or (is_leaf and max_count > layout.k_node_values):
+                return None
+            children = None if is_leaf else layout.read_children(inf, addr, count + 1)
+            return [addr, is_leaf, count, 0, children]
 
-    try:
-        layout = _BtreeLayout(rightmost.type)
-    except (gdb.error, RuntimeError, ValueError):
-        return False, 0, 0, None
+        try:
+            root_f = _frame(root_addr)
+        except gdb.MemoryError:
+            return
+        if root_f is None:
+            return
 
-    # Sanity-check the root node header so uninitialized stack objects are caught safely
-    try:
-        inferior = gdb.selected_inferior()
-        _, _, _, count, max_count, is_leaf = layout.read_header(inferior, root_addr)
-    except gdb.MemoryError:
-        return False, 0, 0, None
-
-    if count > layout.k_node_values:
-        return False, 0, 0, None
-    if is_leaf and max_count > layout.k_node_values:
-        return False, 0, 0, None
-    if size == 0 and count != 0:
-        return False, 0, 0, None
-    if size > 0 and count == 0:
-        return False, 0, 0, None
-
-    return True, size, root_addr, layout
-
-
-def _btree_iter(val):
-    """Lazily yield elements in sorted order via iterative in-order B-tree traversal."""
-    ok, size, root_addr, layout = _validate_btree(val)
-    if not ok or size == 0:
-        return
-
-    inferior = gdb.selected_inferior()
-
-    def _make_frame(node_addr):
-        _, _, _, count, max_count, is_leaf = layout.read_header(inferior, node_addr)
-        if count > layout.k_node_values:
-            return None
-        if is_leaf and max_count > layout.k_node_values:
-            return None
-        children = None if is_leaf else layout.read_children(inferior, node_addr, count + 1)
-        return [node_addr, is_leaf, count, 0, children]
-
-    try:
-        root_frame = _make_frame(root_addr)
-    except gdb.MemoryError:
-        return
-    if root_frame is None:
-        return
-
-    stack = [root_frame]
-    visited = {root_addr}
-    yielded = 0
-
-    while stack and yielded < size:
-        frame = stack[-1]
-        node_addr, is_leaf, count, idx, children = frame
-
-        if is_leaf:
-            if idx < count:
-                frame[3] = idx + 1
-                try:
-                    yield layout.read_slot(node_addr, idx)
-                except gdb.MemoryError:
-                    return
-                yielded += 1
-            else:
+        stack, visited, yielded = [root_f], {root_addr}, 0
+        while stack and yielded < size:
+            f = stack[-1]
+            addr, is_leaf, count, idx, children = f
+            if is_leaf:
+                if idx < count:
+                    f[3] = idx + 1
+                    try:
+                        yield layout.read_slot(addr, idx)
+                    except gdb.MemoryError:
+                        return
+                    yielded += 1
+                else:
+                    stack.pop()
+            elif idx > 2 * count:
                 stack.pop()
-        else:
-            # Even states (2*i): descend into child i
-            # Odd states  (2*i + 1): yield value i
-            if idx > 2 * count:
-                stack.pop()
-                continue
-
-            frame[3] = idx + 1
-            if idx % 2 == 0:
-                child_addr = children[idx // 2]
-                if (
-                    child_addr == 0
-                    or child_addr in visited
-                    or len(stack) >= _MAX_BTREE_DEPTH
-                ):
-                    return
-                visited.add(child_addr)
-                try:
-                    child_frame = _make_frame(child_addr)
-                except gdb.MemoryError:
-                    return
-                if child_frame is None:
-                    return
-                stack.append(child_frame)
             else:
-                val_idx = idx // 2
-                try:
-                    yield layout.read_slot(node_addr, val_idx)
-                except gdb.MemoryError:
-                    return
-                yielded += 1
+                f[3] = idx + 1
+                if idx % 2 == 0:
+                    child = children[idx // 2]
+                    if child == 0 or child in visited or len(stack) >= MAX_BTREE_DEPTH:
+                        return
+                    visited.add(child)
+                    try:
+                        cf = _frame(child)
+                    except gdb.MemoryError:
+                        return
+                    if cf is None:
+                        return
+                    stack.append(cf)
+                else:
+                    try:
+                        yield layout.read_slot(addr, idx // 2)
+                    except gdb.MemoryError:
+                        return
+                    yielded += 1
 
+    # -- Generic container & single-element printers ------------------------
 
-class BtreeContainerPrinter:
-    """Pretty-printer for phmap::btree_{set,multiset,map,multimap}."""
+    class ContainerPrinter:
+        def __init__(self, val, name, is_map, info_fn, iter_fn):
+            self.val, self.name, self.is_map = val, name, is_map
+            self._info, self._iter = info_fn, iter_fn
 
-    def __init__(self, val, name, is_map):
-        self.val = val
-        self.name = name
-        self.is_map = is_map
+        def to_string(self):
+            ok, size = self._info(self.val)[:2]
+            if not ok:
+                return f"{self.name} <uninitialized>"
+            return f"{self.name} with {'1 element' if size == 1 else f'{size} elements'}"
 
-    def to_string(self):
-        ok, size, _, _ = _validate_btree(self.val)
-        if not ok:
-            return f"{self.name} <uninitialized>"
-        return f"{self.name} with {_plural_elements(size)}"
+        def children(self):
+            it = self._iter(self.val)
+            if self.is_map:
+                for i, e in enumerate(it):
+                    yield (str(2 * i), e["first"])
+                    yield (str(2 * i + 1), e["second"])
+            else:
+                for i, e in enumerate(it):
+                    yield (str(i), e)
 
-    def children(self):
-        it = _btree_iter(self.val)
-        return _iter_map_children(it) if self.is_map else _iter_set_children(it)
+        def display_hint(self):
+            return "map" if self.is_map else "array"
 
-    def display_hint(self):
-        return "map" if self.is_map else "array"
+    class ElementPrinter:
+        def __init__(self, val, resolver):
+            self._status, self._elem, self._is_map = resolver(val)
 
+        def to_string(self):
+            return self._status
 
-# ---------------------------------------------------------------------------
-# Iterator, node_handle, and slot printers
-# ---------------------------------------------------------------------------
+        def children(self):
+            if self._status is not None or self._elem is None:
+                return []
+            if self._is_map:
+                return [("first", self._elem["first"]), ("second", self._elem["second"])]
+            return [("value", self._elem)]
 
-def _elem_as_children(elem, is_map):
-    if is_map:
-        return [("first", elem["first"]), ("second", elem["second"])]
-    return [("value", elem)]
+    # -- Iterator, node_handle & map_slot_type resolvers --------------------
 
-
-class RawHashIteratorPrinter:
-    """Pretty-printer for phmap::priv::raw_hash_set::(const_)iterator."""
-
-    def __init__(self, val):
-        self.val = val
-
-    def _resolve(self):
-        it = self.val
-        tag = _type_tag(it.type)
+    def resolve_raw_hash_iter(val):
+        tag = type_tag(val.type)
         if tag.endswith("::const_iterator"):
-            it = it["inner_"]
-            tag = _type_tag(it.type)
-
-        is_node = "NodeHash" in tag
-        is_map = "MapPolicy" in tag
-
-        ctrl_ptr = it["ctrl_"]
-        ctrl_addr = int(ctrl_ptr)
+            val = val["inner_"]
+            tag = type_tag(val.type)
+        is_node, is_map = "NodeHash" in tag, "MapPolicy" in tag
+        ctrl_addr = int(val["ctrl_"])
         if ctrl_addr == 0:
             return "end() / unset", None, is_map
-
         try:
-            ctrl_byte = bytes(gdb.selected_inferior().read_memory(ctrl_addr, 1))[0]
+            ctrl_b = bytes(gdb.selected_inferior().read_memory(ctrl_addr, 1))[0]
         except gdb.MemoryError:
             return "<unreadable>", None, is_map
-
-        if ctrl_byte == 0xFF:  # kSentinel (-1)
+        if ctrl_b == 0xFF:
             return "end()", None, is_map
-        if ctrl_byte >= 0x80:  # kEmpty (-128) or kDeleted (-2)
+        if ctrl_b >= 0x80:
             return "<invalidated>", None, is_map
-
-        slot_ptr = it["slot_"]
+        slot_ptr = val["slot_"]
         if int(slot_ptr) == 0:
             return "<invalid>", None, is_map
-
         try:
-            elem = _unwrap_slot(slot_ptr.dereference(), is_node)
+            elem = unwrap_slot(slot_ptr.dereference(), is_node)
         except gdb.MemoryError:
             return "<unreadable>", None, is_map
+        return ("<invalid>", None, is_map) if elem is None else (None, elem, is_map)
 
-        if elem is None:
-            return "<invalid>", None, is_map
+    def resolve_parallel_iter(val):
+        if type_tag(val.type).endswith("::const_iterator"):
+            val = val["iter_"]
+        if int(val["inner_"]) == 0:
+            return "end()", None, False
+        return resolve_raw_hash_iter(val["it_"])
 
-        return None, elem, is_map
-
-    def to_string(self):
-        status, _, _ = self._resolve()
-        return status
-
-    def children(self):
-        status, elem, is_map = self._resolve()
-        if status is not None or elem is None:
-            return []
-        return _elem_as_children(elem, is_map)
-
-
-class ParallelHashIteratorPrinter:
-    """Pretty-printer for phmap::priv::parallel_hash_set::(const_)iterator."""
-
-    def __init__(self, val):
-        self.val = val
-
-    def _inner_printer(self):
-        it = self.val
-        tag = _type_tag(it.type)
-        if tag.endswith("::const_iterator"):
-            it = it["iter_"]
-        if int(it["inner_"]) == 0:
-            return None
-        return RawHashIteratorPrinter(it["it_"])
-
-    def to_string(self):
-        inner = self._inner_printer()
-        if inner is None:
-            return "end()"
-        return inner.to_string()
-
-    def children(self):
-        inner = self._inner_printer()
-        if inner is None:
-            return []
-        return inner.children()
-
-
-class BtreeIteratorPrinter:
-    """Pretty-printer for phmap::priv::btree_iterator."""
-
-    def __init__(self, val):
-        self.val = val
-
-    def _resolve(self):
-        node_ptr = self.val["node"]
-        node_addr = int(node_ptr)
-        position = int(self.val["position"])
-
-        if node_addr == 0:
+    def resolve_btree_iter(val):
+        node_ptr, pos = val["node"], int(val["position"])
+        addr = int(node_ptr)
+        if addr == 0:
             return "<uninitialized>", None, False
-
         try:
-            layout = _BtreeLayout(node_ptr.type)
-            _, _, _, count, max_count, is_leaf = layout.read_header(
-                gdb.selected_inferior(), node_addr
-            )
-        except (gdb.error, gdb.MemoryError, RuntimeError, ValueError):
+            layout = BtreeLayout(node_ptr.type)
+            _, _, _, count, max_count, is_leaf = layout.read_header(gdb.selected_inferior(), addr)
+        except (gdb.error, gdb.MemoryError, RuntimeError, ValueError, KeyError):
             return "<unreadable>", None, False
-
         if count > layout.k_node_values or (is_leaf and max_count > layout.k_node_values):
             return "<invalid>", None, layout.is_map_slot
-
-        if position < 0 or position >= count:
+        if pos < 0 or pos >= count:
             return "end()", None, layout.is_map_slot
-
         try:
-            elem = layout.read_slot(node_addr, position)
+            return None, layout.read_slot(addr, pos), layout.is_map_slot
         except gdb.MemoryError:
             return "<unreadable>", None, layout.is_map_slot
 
-        return None, elem, layout.is_map_slot
-
-    def to_string(self):
-        status, _, _ = self._resolve()
-        return status
-
-    def children(self):
-        status, elem, is_map = self._resolve()
-        if status is not None or elem is None:
-            return []
-        return _elem_as_children(elem, is_map)
-
-
-class NodeHandlePrinter:
-    """Pretty-printer for phmap::priv::node_handle."""
-
-    def __init__(self, val):
-        self.val = val
-
-    def _resolve(self):
-        if not _is_optional_engaged(self.val["alloc_"]):
+    def resolve_node_handle(val):
+        if not is_optional_engaged(val["alloc_"]):
             return "empty", None, False
-
-        t = _strip_type(self.val.type)
-        tag = _type_tag(t)
+        t = strip_type(val.type)
+        tag = type_tag(t)
         is_node = "NodeHash" in tag
-
         slot_type = None
-        try:
-            slot_type = _strip_type(gdb.lookup_type(f"{tag}::slot_type"))
-        except gdb.error:
-            for f in t.fields():
-                if f.is_base_class:
-                    btag = _type_tag(f.type)
-                    try:
-                        slot_type = _strip_type(gdb.lookup_type(f"{btag}::slot_type"))
-                        break
-                    except gdb.error:
-                        pass
-
+        for candidate in [tag] + [type_tag(f.type) for f in t.fields() if f.is_base_class]:
+            try:
+                slot_type = strip_type(gdb.lookup_type(f"{candidate}::slot_type"))
+                break
+            except gdb.error:
+                pass
         if slot_type is None:
             return "<unknown slot_type>", None, False
-
-        slot_addr = self.val["slot_space_"].address
-        if slot_addr is None or int(slot_addr) == 0:
+        addr = val["slot_space_"].address
+        if addr is None or int(addr) == 0:
             return "<unreadable>", None, False
-
         try:
-            slot_val = slot_addr.cast(slot_type.pointer()).dereference()
-            elem = _unwrap_slot(slot_val, is_node)
+            elem = unwrap_slot(addr.cast(slot_type.pointer()).dereference(), is_node)
         except gdb.MemoryError:
             return "<unreadable>", None, False
-
         if elem is None:
             return "<invalid>", None, False
-
-        is_map = _is_map_slot_type(slot_type) or ("MapPolicy" in tag) or ("map_params" in tag)
+        is_map = type_tag(slot_type).startswith("phmap::priv::map_slot_type<") or "MapPolicy" in tag or "map_params" in tag
         return None, elem, is_map
 
-    def to_string(self):
-        status, _, _ = self._resolve()
-        return status
+    def resolve_map_slot(val):
+        return None, val["value"], True
 
-    def children(self):
-        status, elem, is_map = self._resolve()
-        if status is not None or elem is None:
-            return []
-        return _elem_as_children(elem, is_map)
+    # -- Registration -------------------------------------------------------
 
-
-class MapSlotTypePrinter:
-    """Pretty-printer for phmap::priv::map_slot_type."""
-
-    def __init__(self, val):
-        self.val = val
-
-    def children(self):
-        v = self.val["value"]
-        return [("first", v["first"]), ("second", v["second"])]
-
-
-# ---------------------------------------------------------------------------
-# Registration
-# ---------------------------------------------------------------------------
-
-def _make_hash_printer(name, is_map, is_node):
-    return lambda val: HashContainerPrinter(val, name, is_map, is_node)
-
-
-def _make_parallel_printer(name, is_map, is_node):
-    return lambda val: ParallelHashContainerPrinter(val, name, is_map, is_node)
-
-
-def _make_btree_printer(name, is_map):
-    return lambda val: BtreeContainerPrinter(val, name, is_map)
-
-
-def build_pretty_printer():
     pp = gdb.printing.RegexpCollectionPrettyPrinter("phmap")
-
-    # Hash containers
-    pp.add_printer("flat_hash_map", "^phmap::flat_hash_map<.*>$",
-                   _make_hash_printer("phmap::flat_hash_map", True, False))
-    pp.add_printer("flat_hash_set", "^phmap::flat_hash_set<.*>$",
-                   _make_hash_printer("phmap::flat_hash_set", False, False))
-    pp.add_printer("node_hash_map", "^phmap::node_hash_map<.*>$",
-                   _make_hash_printer("phmap::node_hash_map", True, True))
-    pp.add_printer("node_hash_set", "^phmap::node_hash_set<.*>$",
-                   _make_hash_printer("phmap::node_hash_set", False, True))
-
-    # Parallel hash containers
-    pp.add_printer("parallel_flat_hash_map", "^phmap::parallel_flat_hash_map<.*>$",
-                   _make_parallel_printer("phmap::parallel_flat_hash_map", True, False))
-    pp.add_printer("parallel_flat_hash_set", "^phmap::parallel_flat_hash_set<.*>$",
-                   _make_parallel_printer("phmap::parallel_flat_hash_set", False, False))
-    pp.add_printer("parallel_node_hash_map", "^phmap::parallel_node_hash_map<.*>$",
-                   _make_parallel_printer("phmap::parallel_node_hash_map", True, True))
-    pp.add_printer("parallel_node_hash_set", "^phmap::parallel_node_hash_set<.*>$",
-                   _make_parallel_printer("phmap::parallel_node_hash_set", False, True))
-
-    # B-tree containers
-    pp.add_printer("btree_map", "^phmap::btree_map<.*>$",
-                   _make_btree_printer("phmap::btree_map", True))
-    pp.add_printer("btree_multimap", "^phmap::btree_multimap<.*>$",
-                   _make_btree_printer("phmap::btree_multimap", True))
-    pp.add_printer("btree_set", "^phmap::btree_set<.*>$",
-                   _make_btree_printer("phmap::btree_set", False))
-    pp.add_printer("btree_multiset", "^phmap::btree_multiset<.*>$",
-                   _make_btree_printer("phmap::btree_multiset", False))
-
-    # Iterators
-    pp.add_printer("raw_hash_iterator",
-                   "^phmap::priv::raw_hash_set<.*>::(const_)?iterator$",
-                   RawHashIteratorPrinter)
-    pp.add_printer("parallel_hash_iterator",
-                   "^phmap::priv::parallel_hash_set<.*>::(const_)?iterator$",
-                   ParallelHashIteratorPrinter)
-    pp.add_printer("btree_iterator",
-                   "^phmap::priv::btree_iterator<.*>$",
-                   BtreeIteratorPrinter)
-
-    # Node handles and internal map slot union
-    pp.add_printer("node_handle", "^phmap::priv::node_handle<.*>$", NodeHandlePrinter)
-    pp.add_printer("map_slot_type", "^phmap::priv::map_slot_type<.*>$", MapSlotTypePrinter)
-
+    for kind, is_node in (("flat", False), ("node", True)):
+        for suffix, is_map in (("map", True), ("set", False)):
+            name = f"phmap::{kind}_hash_{suffix}"
+            pp.add_printer(f"{kind}_hash_{suffix}", f"^{name}<.*>$",
+                lambda v, n=name, m=is_map, nd=is_node: ContainerPrinter(
+                    v, n, m, validate_raw_hash, lambda x, nd=nd: raw_hash_iter(x, nd)))
+            pname = f"phmap::parallel_{kind}_hash_{suffix}"
+            pp.add_printer(f"parallel_{kind}_hash_{suffix}", f"^{pname}<.*>$",
+                lambda v, n=pname, m=is_map, nd=is_node: ContainerPrinter(
+                    v, n, m, parallel_hash_info, lambda x, nd=nd: parallel_hash_iter(x, nd)))
+    for suffix, is_map in (("map", True), ("multimap", True), ("set", False), ("multiset", False)):
+        name = f"phmap::btree_{suffix}"
+        pp.add_printer(f"btree_{suffix}", f"^{name}<.*>$",
+            lambda v, n=name, m=is_map: ContainerPrinter(v, n, m, validate_btree, btree_iter))
+    for pname, regex, resolver in (
+        ("raw_hash_iterator", r"^phmap::priv::raw_hash_set<.*>::(const_)?iterator$", resolve_raw_hash_iter),
+        ("parallel_hash_iterator", r"^phmap::priv::parallel_hash_set<.*>::(const_)?iterator$", resolve_parallel_iter),
+        ("btree_iterator", r"^phmap::priv::btree_iterator<.*>$", resolve_btree_iter),
+        ("node_handle", r"^phmap::priv::node_handle<.*>$", resolve_node_handle),
+        ("map_slot_type", r"^phmap::priv::map_slot_type<.*>$", resolve_map_slot),
+    ):
+        pp.add_printer(pname, regex, lambda v, r=resolver: ElementPrinter(v, r))
     return pp
 
 
 def register_printers(objfile=None):
-    gdb.printing.register_pretty_printer(
-        objfile, build_pretty_printer(), replace=True
-    )
+    gdb.printing.register_pretty_printer(objfile, build_pretty_printer(), replace=True)
 
 
 register_printers(gdb.current_objfile())
