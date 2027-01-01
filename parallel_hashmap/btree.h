@@ -3901,8 +3901,10 @@ namespace priv {
         // Node extraction routines.
         template <typename K = key_type>
         node_type extract(const key_arg<K> &key) {
-            auto it = this->find(key);
-            return it == this->end() ? node_type() : extract(it);
+            // Several elements may match, and `find` can return any of them.
+            // Like `std::multimap`, extract the first one.
+            auto range = this->equal_range(key);
+            return range.first == range.second ? node_type() : extract(range.first);
         }
         using super_type::extract;
 
