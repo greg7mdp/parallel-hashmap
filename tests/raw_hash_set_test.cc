@@ -1823,6 +1823,40 @@ TEST(Table, Merge) {
   EXPECT_THAT(t2, UnorderedElementsAre(Pair("0", "~0")));
 }
 
+struct OtherIntHash {
+  size_t operator()(int v) const { return static_cast<size_t>(v) * 7; }
+};
+
+struct OtherIntEq {
+  bool operator()(int a, int b) const { return a == b; }
+};
+
+template <class Set1, class Set2>
+void CheckMerge() {
+  Set1 s1;
+  Set2 s2;
+  for (int i = 0; i < 100; ++i) s1.insert(i);
+  for (int i = 50; i < 200; ++i) s2.insert(i);
+
+  s1.merge(s2);
+  EXPECT_EQ(s1.size(), 200);
+  EXPECT_EQ(s2.size(), 50);
+  for (int i = 0; i < 200; ++i) {
+    EXPECT_TRUE(s1.contains(i)) << i;
+    EXPECT_EQ(s2.contains(i), i >= 50 && i < 100) << i;
+  }
+}
+
+TEST(Table, MergeDifferentHashAndEq) {
+  CheckMerge<phmap::flat_hash_set<int>,
+             phmap::flat_hash_set<int, OtherIntHash, OtherIntEq>>();
+  CheckMerge<phmap::node_hash_set<int, OtherIntHash>,
+             phmap::node_hash_set<int>>();
+  CheckMerge<phmap::parallel_flat_hash_set<int>,
+             phmap::parallel_flat_hash_set<
+                 int, priv::hash_default_hash<int>, OtherIntEq>>();
+}
+
 TEST(Nodes, EmptyNodeType) {
   using node_type = StringTable::node_type;
   node_type n;

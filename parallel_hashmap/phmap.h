@@ -937,6 +937,7 @@ private:
 public:
     class iterator
     {
+        template <class P, class H, class E, class A>
         friend class raw_hash_set;
 
     public:
@@ -1653,7 +1654,7 @@ public:
     // If the element already exists in `this`, it is left unmodified in `src`.
     template <typename H, typename E>
     void merge(raw_hash_set<Policy, H, E, Alloc>& src) {  // NOLINT
-        assert(this != &src);
+        assert(static_cast<const void *>(this) != static_cast<const void *>(&src));
         for (auto it = src.begin(), e = src.end(); it != e; ++it) {
             if (PolicyTraits::apply(InsertSlot<false>{*this, std::move(*it.slot_)},
                                     PolicyTraits::element(it.slot_))
@@ -2379,6 +2380,10 @@ private:
     size_t& growth_left() { return std::get<0>(settings_); }
 
     const size_t& growth_left() const { return std::get<0>(settings_); }
+
+    // merge() accepts tables with a different hasher or key_equal
+    template <class P, class H, class E, class A>
+    friend class raw_hash_set;
 
     template <size_t N,
               template <class, class, class, class> class RefSet,
@@ -3620,13 +3625,13 @@ public:
     // --------------------------------------------------------------------
     template <typename E = Eq>
     void merge(parallel_hash_set<N, RefSet, Mtx_, Policy, Hash, E, Alloc>& src) {  // NOLINT
-        assert(this != &src);
-        if (this != &src)
+        assert(static_cast<const void *>(this) != static_cast<const void *>(&src));
+        if (static_cast<const void *>(this) != static_cast<const void *>(&src))
         {
             for (size_t i=0; i<num_tables; ++i)
             {
-                typename Lockable::UniqueLocks l(sets_[i], src.sets_[i]);
-                sets_[i].set_.merge(src.sets_[i].set_);
+                typename Lockable::UniqueLocks l(sets_[i], src.get_inner(i));
+                sets_[i].set_.merge(src.get_inner(i).set_);
             }
         }
     }
