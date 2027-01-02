@@ -3783,6 +3783,46 @@ namespace priv {
                                     std::forward_as_tuple(std::forward<Args>(args)...))
                 .first;
         }
+        template <typename M>
+        std::pair<iterator, bool> insert_or_assign(const key_type &k, M &&obj) {
+            auto res = try_emplace(k, std::forward<M>(obj));
+            if (!res.second) {
+                res.first->second = std::forward<M>(obj);
+            }
+            return res;
+        }
+        template <typename M>
+        std::pair<iterator, bool> insert_or_assign(key_type &&k, M &&obj) {
+            auto res = try_emplace(std::move(k), std::forward<M>(obj));
+            if (!res.second) {
+                res.first->second = std::forward<M>(obj);
+            }
+            return res;
+        }
+        template <typename M>
+        iterator insert_or_assign(const_iterator hint, const key_type &k,
+                                  M &&obj) {
+            auto res = this->tree_.insert_hint_unique(
+                iterator(hint), k, std::piecewise_construct,
+                std::forward_as_tuple(k),
+                std::forward_as_tuple(std::forward<M>(obj)));
+            if (!res.second) {
+                res.first->second = std::forward<M>(obj);
+            }
+            return res.first;
+        }
+        template <typename M>
+        iterator insert_or_assign(const_iterator hint, key_type &&k, M &&obj) {
+            const key_type& key_ref = k;
+            auto res = this->tree_.insert_hint_unique(
+                iterator(hint), key_ref, std::piecewise_construct,
+                std::forward_as_tuple(std::move(k)),
+                std::forward_as_tuple(std::forward<M>(obj)));
+            if (!res.second) {
+                res.first->second = std::forward<M>(obj);
+            }
+            return res.first;
+        }
         mapped_type &operator[](const key_type &k) {
             return try_emplace(k).first->second;
         }
