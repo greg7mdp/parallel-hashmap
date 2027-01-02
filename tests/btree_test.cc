@@ -2311,6 +2311,43 @@ namespace {
         EXPECT_EQ(std::string(10, 'a'), m[1]);
     }
 
+    TEST(Btree, InsertOrAssign) {
+        phmap::btree_map<std::string, std::string> m;
+
+        auto res = m.insert_or_assign(std::string("one"), std::string("1"));
+        EXPECT_TRUE(res.second);
+        EXPECT_EQ(res.first, m.find("one"));
+        EXPECT_EQ("1", m["one"]);
+
+        // Assigning to an existing key does not move from the key.
+        std::string key = "one";
+        res = m.insert_or_assign(std::move(key), std::string("uno"));
+        EXPECT_FALSE(res.second);
+        EXPECT_EQ("one", key);
+        EXPECT_EQ("uno", m["one"]);
+        EXPECT_EQ(1, m.size());
+
+        const std::string two = "two";
+        std::string value = "2";
+        res = m.insert_or_assign(two, value);
+        EXPECT_TRUE(res.second);
+        EXPECT_EQ("2", value);
+        res = m.insert_or_assign(two, std::string("dos"));
+        EXPECT_FALSE(res.second);
+        EXPECT_EQ("dos", m["two"]);
+
+        auto it = m.insert_or_assign(m.end(), std::string("three"),
+                                     std::string("3"));
+        EXPECT_EQ("3", it->second);
+        it = m.insert_or_assign(m.begin(), std::string("three"),
+                                std::string("tres"));
+        EXPECT_EQ("tres", it->second);
+        it = m.insert_or_assign(m.find("two"), two, std::string("TWO"));
+        EXPECT_EQ("TWO", it->second);
+        EXPECT_EQ(3, m.size());
+        EXPECT_TRUE(std::is_sorted(m.begin(), m.end()));
+    }
+
     TEST(Btree, MoveAssignmentAllocatorPropagation) {
         InstanceTracker tracker;
 
