@@ -2217,6 +2217,65 @@ TEST(FailedInsert, NodeContainersDoNotLeakTheNode) {
     EXPECT_EQ(LiveAllocations::count, 0);
 }
 
+// ---------------------------------------------------------------------------
+// If copying an element throws while a table is copied, only the elements which
+// were constructed in the new table may be destroyed.
+// ---------------------------------------------------------------------------
+struct ThrowOnNthCopy {
+    static int copies_left;
+    static int live;
+
+    ThrowOnNthCopy(int) { ++live; }
+    ThrowOnNthCopy(const ThrowOnNthCopy&) {
+        if (copies_left-- == 0)
+            throw std::runtime_error("ThrowOnNthCopy");
+        ++live;
+    }
+    ThrowOnNthCopy(ThrowOnNthCopy&&) noexcept { ++live; }
+    ~ThrowOnNthCopy() { --live; }
+};
+int ThrowOnNthCopy::copies_left = 0;
+int ThrowOnNthCopy::live = 0;
+
+template <class Map>
+void CheckFailedCopyDestroysCopiedElements() {
+    {
+        Map m, assigned;
+        for (int i = 0; i < 20; ++i)
+            m.try_emplace(i, i);
+        assigned.try_emplace(100, 100);
+
+        for (int n : {0, 1, 19}) {
+            ThrowOnNthCopy::copies_left = n;
+            EXPECT_THROW(Map copy(m), std::runtime_error);
+            EXPECT_EQ(ThrowOnNthCopy::live, 21) << n;
+        }
+        ThrowOnNthCopy::copies_left = 0;
+        EXPECT_THROW(assigned = m, std::runtime_error);
+        EXPECT_EQ(ThrowOnNthCopy::live, 21);
+        ExpectSizeMatchesContents(m, 20);
+        ExpectSizeMatchesContents(assigned, 1);
+
+        ThrowOnNthCopy::copies_left = 20;
+        Map copy(m);
+        EXPECT_EQ(ThrowOnNthCopy::live, 41);
+        ExpectSizeMatchesContents(copy, 20);
+    }
+    EXPECT_EQ(ThrowOnNthCopy::live, 0);
+}
+
+TEST(FailedCopy, FlatHashMap) {
+    CheckFailedCopyDestroysCopiedElements<phmap::flat_hash_map<int, ThrowOnNthCopy>>();
+}
+
+TEST(FailedCopy, NodeHashMap) {
+    CheckFailedCopyDestroysCopiedElements<phmap::node_hash_map<int, ThrowOnNthCopy>>();
+}
+
+TEST(FailedCopy, ParallelFlatHashMap) {
+    CheckFailedCopyDestroysCopiedElements<phmap::parallel_flat_hash_map<int, ThrowOnNthCopy>>();
+}
+
 }  // namespace
 }  // namespace priv
 }  // namespace phmap

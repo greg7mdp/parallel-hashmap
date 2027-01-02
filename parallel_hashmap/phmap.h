@@ -1185,8 +1185,8 @@ public:
         for (const auto& v : that) {
             const size_t hashval = PolicyTraits::apply(HashElement{hash_ref()}, v);
             auto target = find_first_non_full(hashval);
-            set_ctrl(target.offset, H2(hashval));
             emplace_at(target.offset, v);
+            set_ctrl(target.offset, H2(hashval));
             infoz_.RecordInsert(hashval, target.probe_length);
         }
         size_ = that.size();
